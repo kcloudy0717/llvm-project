@@ -497,14 +497,26 @@ addVectorTexturePartialSpecialization(Sema &S, NamespaceDecl *HLSLNamespace,
       AST, SourceLocation(), SourceLocation(), {ElementType, ElementCount},
       SourceLocation(), nullptr);
 
-  // Create the dependent vector type: vector<element_type, element_count>.
-  QualType VectorType = AST.getDependentSizedExtVectorType(
-      AST.getTemplateTypeParmType(0, 0, false, ElementType),
+  // The pattern of the specialization: vector<element_type, element_count>. It is the
+  // canonical vector type because a specialization is identified by its template arguments,
+  // which a precompiled header reads back in their canonical form. Otherwise the
+  // specialization the header holds would not be found, and a second one for the same
+  // arguments would make every use of the type ambiguous.
+  QualType VectorType = AST.getCanonicalType(AST.getDependentSizedExtVectorType(
+      AST.getTemplateTypeParmType(0, 0, false),
       DeclRefExpr::Create(
           AST, NestedNameSpecifierLoc(), SourceLocation(), ElementCount, false,
           DeclarationNameInfo(ElementCount->getDeclName(), SourceLocation()),
           AST.IntTy, VK_LValue),
-      SourceLocation());
+      SourceLocation()));
+
+  // A precompiled header holds the specialization of the same template: that is the
+  // one the template keeps, not a second one for the same arguments.
+  void *InsertPos = nullptr;
+  if (ClassTemplatePartialSpecializationDecl *Existing =
+          TextureTemplate->findPartialSpecialization(
+              {TemplateArgument(VectorType)}, TemplateParams, InsertPos))
+    return Existing;
 
   // Create the partial specialization declaration.
   QualType CanonInjectedTST =
@@ -531,18 +543,6 @@ addVectorTexturePartialSpecialization(Sema &S, NamespaceDecl *HLSLNamespace,
   PartialSpec->setImplicit(true);
   PartialSpec->setLexicalDeclContext(HLSLNamespace);
   PartialSpec->setHasExternalLexicalStorage();
-
-  // A precompiled header holds a specialization for the same arguments, which
-  // the template keeps: that one is completed, not this copy of it.
-  void *InsertPos = nullptr;
-  if (ClassTemplatePartialSpecializationDecl *Existing =
-          TextureTemplate->findPartialSpecialization(
-              {TemplateArgument(VectorType)}, TemplateParams, InsertPos)) {
-    if (Existing != PartialSpec) {
-      Existing->getCanonicalDecl()->setHasExternalLexicalStorage();
-      return Existing;
-    }
-  }
 
   // Add the partial specialization to the namespace and the class template.
   HLSLNamespace->addDecl(PartialSpec);
@@ -1110,24 +1110,20 @@ void HLSLExternalSemaSource::CompleteType(TagDecl *Tag) {
   if (!isa<CXXRecordDecl>(Tag))
     return;
   auto *Record = cast<CXXRecordDecl>(Tag);
-  Record = Record->getCanonicalDecl();
-  auto It = Completions.find(Record);
-  if (It == Completions.end()) {
-    // The completion of a specialization is registered for the declaration the
-    // type was built for. A precompiled header may hold another one for the same
-    // arguments, which is the one the lookup finds: complete the template's own
-    // declaration then, so that the type is not left incomplete.
-    if (auto *Spec = dyn_cast<ClassTemplateSpecializationDecl>(Record)) {
-      Record = Spec->getSpecializedTemplate()->getTemplatedDecl()->getCanonicalDecl();
-      It = Completions.find(Record);
-    }
+  // A completion is registered for the declaration the type was built for. A precompiled
+  // header may hold the same declaration, which is then merged into one chain with it.
+  auto It = Completions.end();
+  for (auto *D : Record->redecls()) {
+    It = Completions.find(cast<CXXRecordDecl>(D));
+    if (It != Completions.end())
+      break;
   }
   if (It == Completions.end())
     return;
   // Move out the callback and erase before invoking it: the callback can
   // re-enter CompleteType and mutate Completions, which invalidates It under
   // backward-shift deletion.
-  CompletionFunction Fn = std::move(It->second);
+  CompletionFunction Fn = std::move(It->second->getCanonicalDecl());
   Completions.erase(It);
   Fn(Record);
 }

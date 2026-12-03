@@ -68,8 +68,25 @@ void HLSLExternalSemaSource::InitializeSema(Sema &S) {
   AST.getTranslationUnitDecl()->addDecl(UsingDecl);
 }
 
+// The alias template \p Name declares in the HLSL namespace, which a precompiled
+// header holds when its types were built there. None when there is none.
+static TypeAliasTemplateDecl *findHLSLAliasTemplate(Sema &S,
+                                                    NamespaceDecl *HLSLNamespace,
+                                                    IdentifierInfo &Name) {
+  LookupResult Result(S, &Name, SourceLocation(), Sema::LookupOrdinaryName);
+  if (!S.LookupQualifiedName(Result, HLSLNamespace))
+    return nullptr;
+  return dyn_cast<TypeAliasTemplateDecl>(Result.getFoundDecl());
+}
+
 void HLSLExternalSemaSource::defineHLSLVectorAlias() {
   ASTContext &AST = SemaPtr->getASTContext();
+
+  IdentifierInfo &II = AST.Idents.get("vector", tok::TokenKind::identifier);
+  // A previous declaration is the one a precompiled header holds: the new
+  // declaration continues its chain, so that the name is not declared twice.
+  TypeAliasTemplateDecl *PrevAlias =
+      findHLSLAliasTemplate(*SemaPtr, HLSLNamespace, II);
 
   llvm::SmallVector<NamedDecl *> TemplateParams;
 
@@ -98,8 +115,6 @@ void HLSLExternalSemaSource::defineHLSLVectorAlias() {
       TemplateParameterList::Create(AST, SourceLocation(), SourceLocation(),
                                     TemplateParams, SourceLocation(), nullptr);
 
-  IdentifierInfo &II = AST.Idents.get("vector", tok::TokenKind::identifier);
-
   QualType AliasType = AST.getDependentSizedExtVectorType(
       AST.getTemplateTypeParmType(0, 0, false, TypeParam),
       DeclRefExpr::Create(
@@ -120,11 +135,20 @@ void HLSLExternalSemaSource::defineHLSLVectorAlias() {
   Record->setDescribedAliasTemplate(Template);
   Template->setImplicit(true);
   Template->setLexicalDeclContext(Record->getDeclContext());
+  if (PrevAlias)
+    Template->setPreviousDecl(PrevAlias);
   HLSLNamespace->addDecl(Template);
 }
 
 void HLSLExternalSemaSource::defineHLSLMatrixAlias() {
   ASTContext &AST = SemaPtr->getASTContext();
+
+  IdentifierInfo &II = AST.Idents.get("matrix", tok::TokenKind::identifier);
+  // A previous declaration is the one a precompiled header holds: the new
+  // declaration continues its chain, so that the name is not declared twice.
+  TypeAliasTemplateDecl *PrevAlias =
+      findHLSLAliasTemplate(*SemaPtr, HLSLNamespace, II);
+
   llvm::SmallVector<NamedDecl *> TemplateParams;
 
   auto *TypeParam = TemplateTypeParmDecl::Create(
@@ -196,8 +220,6 @@ void HLSLExternalSemaSource::defineHLSLMatrixAlias() {
       AST, SourceLocation(), SourceLocation(), TemplateParams, SourceLocation(),
       RequiresExpr);
 
-  IdentifierInfo &II = AST.Idents.get("matrix", tok::TokenKind::identifier);
-
   QualType AliasType = AST.getDependentSizedMatrixType(
       AST.getTemplateTypeParmType(0, 0, false, TypeParam),
       DeclRefExpr::Create(
@@ -222,6 +244,8 @@ void HLSLExternalSemaSource::defineHLSLMatrixAlias() {
   Record->setDescribedAliasTemplate(Template);
   Template->setImplicit(true);
   Template->setLexicalDeclContext(Record->getDeclContext());
+  if (PrevAlias)
+    Template->setPreviousDecl(PrevAlias);
   HLSLNamespace->addDecl(Template);
 }
 
@@ -333,10 +357,21 @@ addVectorTexturePartialSpecialization(Sema &S, NamespaceDecl *HLSLNamespace,
   PartialSpec->setLexicalDeclContext(HLSLNamespace);
   PartialSpec->setHasExternalLexicalStorage();
 
+  // A precompiled header holds a specialization for the same arguments, which
+  // the template keeps: that one is completed, not this copy of it.
+  void *InsertPos = nullptr;
+  if (ClassTemplatePartialSpecializationDecl *Existing =
+          TextureTemplate->findPartialSpecialization(
+              {TemplateArgument(VectorType)}, TemplateParams, InsertPos)) {
+    if (Existing != PartialSpec) {
+      Existing->getCanonicalDecl()->setHasExternalLexicalStorage();
+      return Existing;
+    }
+  }
+
   // Add the partial specialization to the namespace and the class template.
   HLSLNamespace->addDecl(PartialSpec);
-  TextureTemplate->AddPartialSpecialization(PartialSpec, nullptr);
-
+  TextureTemplate->AddPartialSpecialization(PartialSpec, InsertPos);
   return PartialSpec;
 }
 
@@ -643,6 +678,8 @@ void HLSLExternalSemaSource::defineHLSLTypesWithForwardDeclarations() {
 
   auto *PartialSpec = addVectorTexturePartialSpecialization(
       *SemaPtr, HLSLNamespace, Decl->getDescribedClassTemplate());
+  if (!PartialSpec)
+    return;
   onCompletion(PartialSpec, [this](CXXRecordDecl *Decl) {
     setupTextureType(Decl, *SemaPtr, ResourceClass::SRV, /*IsROV=*/false,
                      ResourceDimension::Dim2D)
@@ -686,6 +723,16 @@ void HLSLExternalSemaSource::CompleteType(TagDecl *Tag) {
   }
   Record = Record->getCanonicalDecl();
   auto It = Completions.find(Record);
+  if (It == Completions.end()) {
+    // The completion of a specialization is registered for the declaration the
+    // type was built for. A precompiled header may hold another one for the same
+    // arguments, which is the one the lookup finds: complete the template's own
+    // declaration then, so that the type is not left incomplete.
+    if (auto *Spec = dyn_cast<ClassTemplateSpecializationDecl>(Record)) {
+      Record = Spec->getSpecializedTemplate()->getTemplatedDecl()->getCanonicalDecl();
+      It = Completions.find(Record);
+    }
+  }
   if (It == Completions.end())
     return;
   It->second(Record);

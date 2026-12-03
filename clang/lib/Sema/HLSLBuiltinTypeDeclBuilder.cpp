@@ -995,6 +995,11 @@ BuiltinTypeDeclBuilder::BuiltinTypeDeclBuilder(Sema &SemaRef,
   Record->setImplicit(true);
   Record->setLexicalDeclContext(HLSLNamespace);
   Record->setHasExternalLexicalStorage();
+  // The type names its canonical declaration, which is the previous one a
+  // precompiled header holds. Sema completes a type through that declaration, so
+  // it has to look for the members here as well.
+  if (PrevDecl)
+    PrevDecl->getCanonicalDecl()->setHasExternalLexicalStorage();
 
   // Don't let anyone derive from built-in types.
   Record->addAttr(

@@ -281,6 +281,133 @@ LANGSTANDARD(hlsl202y, "hlsl202y",
              HLSL, "High Level Shader Language 202y",
              LineComment | HLSL | CPlusPlus | CPlusPlus11, std::nullopt)
 
+// Metal
+//
+// The version of a Metal standard is the value of __METAL_VERSION__: the major
+// and the minor version as digits (metal3.1 is 310).
+
+// The unified standards, one for every Apple OS: Metal 3 and later. They are
+// C++14, and C++17 from Metal 4.
+LANGSTANDARD(metal30, "metal3.0",
+             Metal, "Metal 3.0",
+             LineComment | Metal | CPlusPlus | CPlusPlus11 | CPlusPlus14 | Digraphs,
+             300)
+
+LANGSTANDARD(metal31, "metal3.1",
+             Metal, "Metal 3.1",
+             LineComment | Metal | CPlusPlus | CPlusPlus11 | CPlusPlus14 | Digraphs,
+             310)
+
+LANGSTANDARD(metal32, "metal3.2",
+             Metal, "Metal 3.2",
+             LineComment | Metal | CPlusPlus | CPlusPlus11 | CPlusPlus14 | Digraphs,
+             320)
+
+LANGSTANDARD(metal40, "metal4.0",
+             Metal, "Metal 4.0",
+             LineComment | Metal | CPlusPlus | CPlusPlus11 | CPlusPlus14 |
+             CPlusPlus17 | Digraphs,
+             400)
+
+LANGSTANDARD(metal41, "metal4.1",
+             Metal, "Metal 4.1",
+             LineComment | Metal | CPlusPlus | CPlusPlus11 | CPlusPlus14 |
+             CPlusPlus17 | Digraphs,
+             410)
+
+// The standards of macOS. Metal 1.0 has the features of 1.1 and reports the
+// version of it.
+LANGSTANDARD(macos_metal10, "macos-metal1.0",
+             Metal, "Metal 1.0 (macOS)",
+             LineComment | Metal | MetalMacOS | CPlusPlus | CPlusPlus11, 110)
+LANGSTANDARD_ALIAS(macos_metal10, "osx-metal1.0")
+
+LANGSTANDARD(macos_metal11, "macos-metal1.1",
+             Metal, "Metal 1.1 (macOS)",
+             LineComment | Metal | MetalMacOS | CPlusPlus | CPlusPlus11, 110)
+LANGSTANDARD_ALIAS(macos_metal11, "osx-metal1.1")
+
+LANGSTANDARD(macos_metal12, "macos-metal1.2",
+             Metal, "Metal 1.2 (macOS)",
+             LineComment | Metal | MetalMacOS | CPlusPlus | CPlusPlus11, 120)
+LANGSTANDARD_ALIAS(macos_metal12, "osx-metal1.2")
+
+LANGSTANDARD(macos_metal20, "macos-metal2.0",
+             Metal, "Metal 2.0 (macOS)",
+             LineComment | Metal | MetalMacOS | CPlusPlus | CPlusPlus11 |
+             CPlusPlus14,
+             200)
+LANGSTANDARD_ALIAS(macos_metal20, "osx-metal2.0")
+
+LANGSTANDARD(macos_metal21, "macos-metal2.1",
+             Metal, "Metal 2.1 (macOS)",
+             LineComment | Metal | MetalMacOS | CPlusPlus | CPlusPlus11 |
+             CPlusPlus14,
+             210)
+
+LANGSTANDARD(macos_metal22, "macos-metal2.2",
+             Metal, "Metal 2.2 (macOS)",
+             LineComment | Metal | MetalMacOS | CPlusPlus | CPlusPlus11 |
+             CPlusPlus14,
+             220)
+
+LANGSTANDARD(macos_metal23, "macos-metal2.3",
+             Metal, "Metal 2.3 (macOS)",
+             LineComment | Metal | MetalMacOS | CPlusPlus | CPlusPlus11 |
+             CPlusPlus14,
+             230)
+
+LANGSTANDARD(macos_metal24, "macos-metal2.4",
+             Metal, "Metal 2.4 (macOS)",
+             LineComment | Metal | MetalMacOS | CPlusPlus | CPlusPlus11 |
+             CPlusPlus14,
+             240)
+
+// The standards of iOS. They are C++14 from Metal 1.2.
+LANGSTANDARD(ios_metal10, "ios-metal1.0",
+             Metal, "Metal 1.0 (iOS)",
+             LineComment | Metal | MetalIOS | CPlusPlus | CPlusPlus11, 100)
+
+LANGSTANDARD(ios_metal11, "ios-metal1.1",
+             Metal, "Metal 1.1 (iOS)",
+             LineComment | Metal | MetalIOS | CPlusPlus | CPlusPlus11, 110)
+
+LANGSTANDARD(ios_metal12, "ios-metal1.2",
+             Metal, "Metal 1.2 (iOS)",
+             LineComment | Metal | MetalIOS | CPlusPlus | CPlusPlus11 |
+             CPlusPlus14,
+             120)
+
+LANGSTANDARD(ios_metal20, "ios-metal2.0",
+             Metal, "Metal 2.0 (iOS)",
+             LineComment | Metal | MetalIOS | CPlusPlus | CPlusPlus11 |
+             CPlusPlus14,
+             200)
+
+LANGSTANDARD(ios_metal21, "ios-metal2.1",
+             Metal, "Metal 2.1 (iOS)",
+             LineComment | Metal | MetalIOS | CPlusPlus | CPlusPlus11 |
+             CPlusPlus14,
+             210)
+
+LANGSTANDARD(ios_metal22, "ios-metal2.2",
+             Metal, "Metal 2.2 (iOS)",
+             LineComment | Metal | MetalIOS | CPlusPlus | CPlusPlus11 |
+             CPlusPlus14,
+             220)
+
+LANGSTANDARD(ios_metal23, "ios-metal2.3",
+             Metal, "Metal 2.3 (iOS)",
+             LineComment | Metal | MetalIOS | CPlusPlus | CPlusPlus11 |
+             CPlusPlus14,
+             230)
+
+LANGSTANDARD(ios_metal24, "ios-metal2.4",
+             Metal, "Metal 2.4 (iOS)",
+             LineComment | Metal | MetalIOS | CPlusPlus | CPlusPlus11 |
+             CPlusPlus14,
+             240)
+
 
 #undef LANGSTANDARD
 #undef LANGSTANDARD_ALIAS

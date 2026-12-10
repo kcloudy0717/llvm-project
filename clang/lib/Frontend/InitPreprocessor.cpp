@@ -443,6 +443,20 @@ static void InitializeStandardPredefinedMacros(const TargetInfo &TI,
     }
     return;
   }
+
+  // The version: metal3.1 is 310. A standard of one OS names the OS; a unified
+  // one, Metal 3 and later, is written for every Apple OS.
+  if (LangOpts.Metal) {
+    Builder.defineMacro("__METAL_VERSION__",
+                        Twine((unsigned)LangOpts.getMetalVersion()));
+    if (LangOpts.MetalMacOS)
+      Builder.defineMacro("__METAL_MACOS__", "1");
+    else if (LangOpts.MetalIOS)
+      Builder.defineMacro("__METAL_IOS__", "1");
+    else
+      Builder.defineMacro("__METAL__", "1");
+  }
+
   // C++ [cpp.predefined]p1:
   //   The following macro names shall be defined by the implementation:
 

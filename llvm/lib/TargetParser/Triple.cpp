@@ -633,6 +633,9 @@ Triple::ArchType Triple::parseArch(StringRef ArchName) {
           .Case("arm64e", Triple::aarch64)
           .Case("arm64e.x1", Triple::aarch64)
           .Case("arm64ec", Triple::aarch64)
+          // "air64" is the architecture of Metal, that of an Apple GPU. The
+          // triples of a Metal compilation name a GPU family too: "air64_v28".
+          .Case("air64", Triple::aarch64)
           .Case("arm", Triple::arm)
           .Case("armeb", Triple::armeb)
           .Case("thumb", Triple::thumb)
@@ -708,6 +711,8 @@ Triple::ArchType Triple::parseArch(StringRef ArchName) {
     if (ArchName.starts_with("arm") || ArchName.starts_with("thumb") ||
         ArchName.starts_with("aarch64"))
       return parseARMArch(ArchName);
+    if (ArchName.starts_with("air64"))
+      return Triple::aarch64;
     if (ArchName.starts_with("bpf"))
       return parseBPFArch(ArchName);
   }

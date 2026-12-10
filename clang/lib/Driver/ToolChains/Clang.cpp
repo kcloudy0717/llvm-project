@@ -4103,6 +4103,15 @@ static void RenderHLSLOptions(const Driver &D, const ArgList &Args,
   CmdArgs.push_back("-load-bool-from-mem=nonzero");
 }
 
+static void RenderMetalOptions(ArgStringList &CmdArgs, types::ID InputType) {
+  if (!types::isMetal(InputType))
+    return;
+  // metal_types has the scalar and vector types every program uses without an
+  // #include. It is found in the include directories given on the command
+  // line, which -nostdinc leaves alone.
+  CmdArgs.push_back("-finclude-default-header");
+}
+
 static void RenderOpenACCOptions(const Driver &D, const ArgList &Args,
                                  ArgStringList &CmdArgs, types::ID InputType) {
   if (!Args.hasArg(options::OPT_fopenacc))
@@ -7542,6 +7551,9 @@ void Clang::ConstructJob(Compilation &C, const JobAction &JA,
 
   // Forward hlsl options to -cc1
   RenderHLSLOptions(D, Args, CmdArgs, InputType);
+
+  // Forward the options of Metal to -cc1
+  RenderMetalOptions(CmdArgs, InputType);
 
   // Forward OpenACC options to -cc1
   RenderOpenACCOptions(D, Args, CmdArgs, InputType);

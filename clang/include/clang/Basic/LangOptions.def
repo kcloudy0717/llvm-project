@@ -256,6 +256,12 @@ LANGOPT(HLSLSpvUseLegacyBufferMatrixOrder, 1, 0, NotCompatible, "Assume the lega
 LANGOPT(HLSLSpvEnableMaximalReconvergence, 1, 0, NotCompatible, "Enables the MaximallyReconvergesKHR execution mode for this module. This ensures that control flow reconverges at well-defined merge points as defined by the Vulkan spec.")
 LANGOPT(HLSLSpvPreserveInterface, 1, 0, NotCompatible, "Preserve entry-point interface variables from dead-code elimination.")
 LANGOPT(HLSLSpvSupportNonzeroBaseInstance, 1, 0, NotCompatible, "Make SV_InstanceID zero-based by subtracting the BaseInstance built-in from InstanceIndex on SPIR-V.")
+
+LANGOPT(Metal, 1, 0, NotCompatible, "Metal")
+ENUM_LANGOPT(MetalVersion, MetalLangStd, 16, Metal_Unset, NotCompatible, "Metal Version")
+LANGOPT(MetalMacOS, 1, 0, NotCompatible, "The Metal standard is one of macOS")
+LANGOPT(MetalIOS, 1, 0, NotCompatible, "The Metal standard is one of iOS")
+
 LANGOPT(EmitLogicalPointer, 1, 0, NotCompatible, "Allow emitting structured GEP/alloca intrinsics instead of normal GEP/alloca instructions.")
 
 LANGOPT(CUDAIsDevice      , 1, 0, NotCompatible, "compiling for CUDA device")

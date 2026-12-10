@@ -142,6 +142,20 @@ void LangOptions::setLangDefaults(LangOptions &Opts, Language Lang,
     Opts.setDefaultFPContractMode(LangOptions::FPM_Fast);
   }
 
+  Opts.Metal = Lang == Language::Metal;
+  if (Opts.Metal) {
+    // metal_types has the scalar and vector types, which every program uses
+    // without an #include.
+    if (Opts.IncludeDefaultHeader)
+      Includes.push_back("metal_types");
+    // A standard of another language is an error, which leaves these unset.
+    if (Std.isMetal()) {
+      Opts.MetalVersion = *Std.getVersion();
+      Opts.MetalMacOS = Std.isMetalMacOS();
+      Opts.MetalIOS = Std.isMetalIOS();
+    }
+  }
+
   // Set OpenCL Version.
   Opts.OpenCL = Std.isOpenCL();
   switch (LangStd) {
@@ -230,8 +244,8 @@ void LangOptions::setLangDefaults(LangOptions &Opts, Language Lang,
   // OpenCL, C++ and C23 have bool, true, false keywords.
   Opts.Bool = Opts.OpenCL || Opts.CPlusPlus || Opts.C23;
 
-  // OpenCL and HLSL have half keyword
-  Opts.Half = Opts.OpenCL || Opts.HLSL;
+  // OpenCL, HLSL and Metal have half keyword
+  Opts.Half = Opts.OpenCL || Opts.HLSL || Opts.Metal;
 
   Opts.PreserveVec3Type = Opts.HLSL;
 }

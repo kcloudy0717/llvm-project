@@ -3086,6 +3086,9 @@ static void GenerateFrontendArgs(const FrontendOptions &Opts,
     case Language::HLSL:
       Lang = "hlsl";
       break;
+    case Language::Metal:
+      Lang = "metal";
+      break;
     case Language::CIR:
       Lang = "cir";
       break;
@@ -3314,6 +3317,7 @@ static bool ParseFrontendArgs(FrontendOptions &Opts, ArgList &Args,
                 .Case("objective-c", Language::ObjC)
                 .Case("objective-c++", Language::ObjCXX)
                 .Case("hlsl", Language::HLSL)
+                .Case("metal", Language::Metal)
                 .Default(Language::Unknown);
 
     // "objc[++]-cpp-output" is an acceptable synonym for
@@ -3784,6 +3788,9 @@ static bool IsInputCompatibleWithStandard(InputKind IK,
 
   case Language::HLSL:
     return S.getLanguage() == Language::HLSL;
+
+  case Language::Metal:
+    return S.getLanguage() == Language::Metal;
   }
 
   llvm_unreachable("unexpected input language");
@@ -3818,6 +3825,9 @@ static StringRef GetInputKindName(InputKind IK) {
 
   case Language::HLSL:
     return "HLSL";
+
+  case Language::Metal:
+    return "Metal";
 
   case Language::Unknown:
     break;
@@ -4974,6 +4984,9 @@ static void GeneratePreprocessorArgs(const PreprocessorOptions &Opts,
     // Don't generate HLSL includes. They are implied by other flags that are
     // generated elsewhere.
     if (LangOpts.HLSL && I == "hlsl.h")
+      continue;
+    // The same for the ones of Metal.
+    if (LangOpts.Metal && I == "metal_types")
       continue;
 
     GenerateArg(Consumer, OPT_include, I);

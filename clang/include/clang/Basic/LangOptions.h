@@ -206,6 +206,24 @@ public:
     HLSL_202y = 2029,
   };
 
+  /// The version of Metal, the value of __METAL_VERSION__: metal3.1 is 310.
+  enum MetalLangStd {
+    Metal_Unset = 0,
+    Metal_100 = 100,
+    Metal_110 = 110,
+    Metal_120 = 120,
+    Metal_200 = 200,
+    Metal_210 = 210,
+    Metal_220 = 220,
+    Metal_230 = 230,
+    Metal_240 = 240,
+    Metal_300 = 300,
+    Metal_310 = 310,
+    Metal_320 = 320,
+    Metal_400 = 400,
+    Metal_410 = 410,
+  };
+
   /// Clang versions with different platform ABI conformance.
   enum class ClangABI {
 #define ABI_VER_MAJOR_MINOR(Major, Minor) Ver##Major##_##Minor,

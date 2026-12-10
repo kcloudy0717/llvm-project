@@ -41,6 +41,7 @@ enum class Language : uint8_t {
   CUDA,
   HIP,
   HLSL,
+  Metal,
   ///@}
 };
 StringRef languageToString(Language L);
@@ -64,7 +65,13 @@ enum LangFeatures {
   GNUMode = (1 << 15),
   HexFloat = (1 << 16),
   OpenCL = (1 << 17),
-  HLSL = (1 << 18)
+  HLSL = (1 << 18),
+  Metal = (1 << 19),
+  /// The Metal standard is one of macOS (`macos-metal2.4`). The unified ones,
+  /// `metal3.1` and later, carry neither this nor MetalIOS.
+  MetalMacOS = (1 << 20),
+  /// The Metal standard is one of iOS (`ios-metal2.4`).
+  MetalIOS = (1 << 21)
 };
 
 /// LangStandard - Information about the properties of a particular language
@@ -158,6 +165,15 @@ public:
 
   /// isOpenCL - Language is a OpenCL variant.
   bool isOpenCL() const { return Flags & OpenCL; }
+
+  /// isMetal - Language is a Metal variant.
+  bool isMetal() const { return Flags & Metal; }
+
+  /// isMetalMacOS - The Metal standard is one of macOS.
+  bool isMetalMacOS() const { return Flags & MetalMacOS; }
+
+  /// isMetalIOS - The Metal standard is one of iOS.
+  bool isMetalIOS() const { return Flags & MetalIOS; }
 
   static Kind getLangKind(StringRef Name);
   static Kind getHLSLLangKind(StringRef Name);

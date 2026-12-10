@@ -1291,6 +1291,15 @@ Parser::isCXXDeclarationSpecifier(ImplicitTypenameContext AllowImplicitTypename,
     // OpenCL pipe
   case tok::kw_pipe:
 
+    // Metal address space qualifiers
+  case tok::kw_device:
+  case tok::kw_thread:
+  case tok::kw_threadgroup:
+  case tok::kw_threadgroup_imageblock:
+  case tok::kw_ray_data:
+  case tok::kw_object_data:
+  case tok::kw_coherent:
+
     // HLSL interpolation and address space qualifiers
   case tok::kw_nointerpolation:
   case tok::kw_linear:

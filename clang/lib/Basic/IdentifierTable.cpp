@@ -163,6 +163,8 @@ static KeywordStatus getKeywordStatusHelper(const LangOptions &LangOpts,
     return LangOpts.ZOSExt ? KS_Enabled : KS_Unknown;
   case KEYHLSL:
     return LangOpts.HLSL ? KS_Enabled : KS_Unknown;
+  case KEYMETAL:
+    return LangOpts.Metal ? KS_Enabled : KS_Unknown;
   case KEYNOCXX:
     // This is enabled in all non-C++ modes, but might be enabled for other
     // reasons as well.
@@ -220,12 +222,35 @@ static void MarkIdentifierAsKeywordInCpp(IdentifierTable &Table,
   II.setHandleIdentifierCase();
 }
 
+/// The standard of Metal that first reserved \p Keyword, for the words that
+/// only a later standard reserved; the keywords that every standard of Metal
+/// has answer 0. iOS got one of the words a standard earlier than macOS did.
+static unsigned standardReservingForMetal(StringRef Keyword, bool IOS) {
+  using MetalLangStd = LangOptions::MetalLangStd;
+  return llvm::StringSwitch<unsigned>(Keyword)
+      .Case("coherent", static_cast<unsigned>(MetalLangStd::Metal_320))
+      .Case("object_data", static_cast<unsigned>(MetalLangStd::Metal_300))
+      .Case("ray_data", static_cast<unsigned>(MetalLangStd::Metal_230))
+      .Case("threadgroup_imageblock",
+            static_cast<unsigned>(IOS ? MetalLangStd::Metal_200
+                                      : MetalLangStd::Metal_230))
+      .Default(0);
+}
+
 /// AddKeyword - This method is used to associate a token ID with specific
 /// identifiers because they are language keywords.  This causes the lexer to
 /// automatically map matching identifiers to specialized token codes.
 static void AddKeyword(StringRef Keyword,
                        tok::TokenKind TokenCode, unsigned Flags,
                        const LangOptions &LangOpts, IdentifierTable &Table) {
+  // A word that only a later standard of Metal reserved is an identifier
+  // before that standard.
+  if (LangOpts.Metal && Flags == KEYMETAL) {
+    unsigned Reserved = standardReservingForMetal(Keyword, LangOpts.MetalIOS);
+    if (Reserved && static_cast<unsigned>(LangOpts.getMetalVersion()) < Reserved)
+      return;
+  }
+
   KeywordStatus AddResult = getKeywordStatus(LangOpts, Flags);
 
   // Don't add this keyword if disabled in this language and isn't otherwise

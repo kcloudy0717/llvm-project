@@ -1088,12 +1088,13 @@ void Parser::ParseBorlandTypeAttributes(ParsedAttributes &attrs) {
 }
 
 void Parser::ParseOpenCLKernelAttributes(ParsedAttributes &attrs) {
-  // Treat these like attributes
-  while (Tok.is(tok::kw___kernel)) {
+  // Treat these like attributes. The function qualifiers of Metal are tokens
+  // of the same kind.
+  while (Tok.isOneOf(tok::kw___kernel, tok::kw_vertex, tok::kw_fragment)) {
     IdentifierInfo *AttrName = Tok.getIdentifierInfo();
+    tok::TokenKind Kind = Tok.getKind();
     SourceLocation AttrNameLoc = ConsumeToken();
-    attrs.addNew(AttrName, AttrNameLoc, AttributeScopeInfo(), nullptr, 0,
-                 tok::kw___kernel);
+    attrs.addNew(AttrName, AttrNameLoc, AttributeScopeInfo(), nullptr, 0, Kind);
   }
 }
 
@@ -1111,6 +1112,36 @@ void Parser::ParseOpenCLQualifiers(ParsedAttributes &Attrs) {
   SourceLocation AttrNameLoc = Tok.getLocation();
   Attrs.addNew(AttrName, AttrNameLoc, AttributeScopeInfo(), nullptr, 0,
                Tok.getKind());
+}
+
+void Parser::ParseMetalCoherentQualifier(ParsedAttributes &Attrs) {
+  assert(Tok.is(tok::kw_coherent) && "Not a Metal coherent qualifier");
+  IdentifierInfo *AttrName = Tok.getIdentifierInfo();
+  SourceLocation AttrNameLoc = ConsumeToken(); // 'coherent'
+
+  // The scope of the coherence follows in parentheses, coherent(device), and
+  // is the device without them. Whatever name is written there is kept: whether
+  // it is a scope is for Sema to say.
+  SourceLocation ScopeLoc = AttrNameLoc;
+  IdentifierInfo *Scope = PP.getIdentifierInfo("device");
+  SourceLocation EndLoc = AttrNameLoc;
+  if (Tok.is(tok::l_paren)) {
+    BalancedDelimiterTracker T(*this, tok::l_paren);
+    T.consumeOpen();
+    if (IdentifierInfo *II = Tok.getIdentifierInfo()) {
+      ScopeLoc = Tok.getLocation();
+      Scope = II;
+      ConsumeToken();
+    } else {
+      Diag(Tok, diag::err_expected) << tok::identifier;
+    }
+    T.consumeClose();
+    EndLoc = T.getCloseLocation();
+  }
+
+  ArgsUnion Arg{::new (Actions.getASTContext()) IdentifierLoc(ScopeLoc, Scope)};
+  Attrs.addNew(AttrName, SourceRange(AttrNameLoc, EndLoc), AttributeScopeInfo(),
+               &Arg, 1, tok::kw_coherent);
 }
 
 void Parser::ParseHLSLQualifiers(ParsedAttributes &Attrs) {
@@ -4100,8 +4131,10 @@ void Parser::ParseDeclarationSpecifiers(
       ParseBorlandTypeAttributes(DS.getAttributes());
       continue;
 
-    // OpenCL single token adornments.
+    // OpenCL single token adornments, and the function qualifiers of Metal.
     case tok::kw___kernel:
+    case tok::kw_vertex:
+    case tok::kw_fragment:
       ParseOpenCLKernelAttributes(DS.getAttributes());
       continue;
 
@@ -4712,6 +4745,19 @@ void Parser::ParseDeclarationSpecifiers(
     case tok::kw___read_write:
       ParseOpenCLQualifiers(DS.getAttributes());
       break;
+    // Metal address space qualifiers and the coherent qualifier:
+    case tok::kw_device:
+    case tok::kw_thread:
+    case tok::kw_threadgroup:
+    case tok::kw_threadgroup_imageblock:
+    case tok::kw_ray_data:
+    case tok::kw_object_data:
+      ParseOpenCLQualifiers(DS.getAttributes());
+      break;
+    case tok::kw_coherent:
+      // NOTE: ParseMetalCoherentQualifier will consume the qualifier token.
+      ParseMetalCoherentQualifier(DS.getAttributes());
+      continue;
     case tok::kw_row_major:
     case tok::kw_column_major:
     case tok::kw_nointerpolation:
@@ -5874,6 +5920,14 @@ bool Parser::isTypeSpecifierQualifier(const Token &Tok) {
   case tok::kw___read_write:
   case tok::kw___write_only:
   case tok::kw___funcref:
+  // Metal address space qualifiers and the coherent qualifier:
+  case tok::kw_device:
+  case tok::kw_thread:
+  case tok::kw_threadgroup:
+  case tok::kw_threadgroup_imageblock:
+  case tok::kw_ray_data:
+  case tok::kw_object_data:
+  case tok::kw_coherent:
     return true;
 
   case tok::kw_private:
@@ -6166,6 +6220,14 @@ bool Parser::isDeclarationSpecifier(
   case tok::kw___read_only:
   case tok::kw___read_write:
   case tok::kw___write_only:
+  // Metal address space qualifiers and the coherent qualifier:
+  case tok::kw_device:
+  case tok::kw_thread:
+  case tok::kw_threadgroup:
+  case tok::kw_threadgroup_imageblock:
+  case tok::kw_ray_data:
+  case tok::kw_object_data:
+  case tok::kw_coherent:
 #define GENERIC_IMAGE_TYPE(ImgType, Id) case tok::kw_##ImgType##_t:
 #include "clang/Basic/OpenCLImageTypes.def"
 #define HLSL_INTANGIBLE_TYPE(Name, Id, SingletonId) case tok::kw_##Name:
@@ -6425,6 +6487,21 @@ void Parser::ParseTypeQualifierListOpt(
     case tok::kw___read_write:
       ParseOpenCLQualifiers(DS.getAttributes());
       break;
+
+    // Metal address space qualifiers and the coherent qualifier:
+    case tok::kw_device:
+    case tok::kw_thread:
+    case tok::kw_threadgroup:
+    case tok::kw_threadgroup_imageblock:
+    case tok::kw_ray_data:
+    case tok::kw_object_data:
+      ParseOpenCLQualifiers(DS.getAttributes());
+      break;
+    case tok::kw_coherent:
+      // NOTE: ParseMetalCoherentQualifier will consume the qualifier token.
+      ParseMetalCoherentQualifier(DS.getAttributes());
+      EndLoc = PrevTokLocation;
+      continue;
 
     case tok::kw_groupshared:
     case tok::kw_in:

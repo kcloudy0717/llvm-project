@@ -184,6 +184,13 @@ bool Qualifiers::isTargetAddressSpaceSupersetOf(LangAS A, LangAS B,
       (B == LangAS::hlsl_private || B == LangAS::hlsl_device ||
        B == LangAS::hlsl_input || B == LangAS::hlsl_output ||
        B == LangAS::hlsl_push_constant))
+         // The same for Metal: the this pointer of a member function without
+         // an address space qualifier points to the default address space.
+         (A == LangAS::Default &&
+          (B == LangAS::metal_device || B == LangAS::metal_constant ||
+           B == LangAS::metal_thread || B == LangAS::metal_threadgroup ||
+           B == LangAS::metal_threadgroup_imageblock ||
+           B == LangAS::metal_ray_data || B == LangAS::metal_object_data)) ||
     return true;
 
   // Conversions from target specific address spaces may be legal depending on
@@ -4733,6 +4740,7 @@ bool AttributedType::isQualifier() const {
   case attr::TypeNullUnspecified:
   case attr::LifetimeBound:
   case attr::AddressSpace:
+  case attr::MetalCoherent:
     return true;
 
   // All other type attributes aren't qualifiers; they rewrite the modified

@@ -91,14 +91,15 @@ private:
   LLVM_PREFERRED_TYPE(Syntax)
   unsigned SyntaxUsed : 4;
   LLVM_PREFERRED_TYPE(bool)
-  unsigned SpellingIndex : 4;
+  unsigned SpellingIndex : 8;
   LLVM_PREFERRED_TYPE(bool)
   unsigned IsAlignas : 1;
   LLVM_PREFERRED_TYPE(bool)
   unsigned IsRegularKeywordAttribute : 1;
 
 protected:
-  static constexpr unsigned SpellingNotCalculated = 0xf;
+  // 8 bits: the attributes of Metal carry more spellings than 4 bits can index.
+  static constexpr unsigned SpellingNotCalculated = 0xff;
 
 public:
   /// Combines information about the source-code form of an attribute,
@@ -141,7 +142,7 @@ public:
 
     LLVM_PREFERRED_TYPE(Syntax)
     unsigned SyntaxUsed : 4;
-    unsigned SpellingIndex : 4;
+    unsigned SpellingIndex : 8;
     LLVM_PREFERRED_TYPE(bool)
     unsigned IsAlignas : 1;
     LLVM_PREFERRED_TYPE(bool)

@@ -516,12 +516,12 @@ KEYWORD(__private                   , KEYOPENCLC | KEYOPENCLCXX)
 KEYWORD(__generic                   , KEYOPENCLC | KEYOPENCLCXX)
 ALIAS("global", __global            , KEYOPENCLC | KEYOPENCLCXX)
 ALIAS("local", __local              , KEYOPENCLC | KEYOPENCLCXX)
-ALIAS("constant", __constant        , KEYOPENCLC | KEYOPENCLCXX)
+ALIAS("constant", __constant        , KEYOPENCLC | KEYOPENCLCXX | KEYMETAL)
 ALIAS("private", __private          , KEYOPENCLC)
 ALIAS("generic", __generic          , KEYOPENCLC | KEYOPENCLCXX)
 // OpenCL function qualifiers
 KEYWORD(__kernel                    , KEYOPENCLC | KEYOPENCLCXX)
-ALIAS("kernel", __kernel            , KEYOPENCLC | KEYOPENCLCXX)
+ALIAS("kernel", __kernel            , KEYOPENCLC | KEYOPENCLCXX | KEYMETAL)
 // OpenCL access qualifiers
 KEYWORD(__read_only                 , KEYOPENCLC | KEYOPENCLCXX)
 KEYWORD(__write_only                , KEYOPENCLC | KEYOPENCLCXX)
@@ -561,6 +561,19 @@ KEYWORD(column_major                , KEYHLSL)
 // HLSL Packed Types
 #define HLSL_PACKED_TYPE(Name, Id, SingletonId) KEYWORD(Name, KEYHLSL)
 #include "clang/Basic/HLSLPackedTypes.def"
+
+// Metal keywords.
+// 'constant' and 'kernel' are the OpenCL tokens, their masks include KEYMETAL.
+KEYWORD(device                      , KEYMETAL)
+KEYWORD(thread                      , KEYMETAL)
+KEYWORD(threadgroup                 , KEYMETAL)
+KEYWORD(threadgroup_imageblock      , KEYMETAL)
+KEYWORD(ray_data                    , KEYMETAL)
+KEYWORD(object_data                 , KEYMETAL)
+KEYWORD(coherent                    , KEYMETAL)
+KEYWORD(vertex                      , KEYMETAL)
+KEYWORD(fragment                    , KEYMETAL)
+KEYWORD(as_type                     , KEYMETAL)
 
 // Borland Extensions.
 KEYWORD(__pascal                    , KEYALL)

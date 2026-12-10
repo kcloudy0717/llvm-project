@@ -628,6 +628,29 @@ public:
     }
   }
 
+  /// If this is a Metal address space attribute, returns its representation
+  /// in LangAS, otherwise returns default address space.
+  LangAS asMetalLangAS() const {
+    switch (getParsedKind()) {
+    case ParsedAttr::AT_OpenCLConstantAddressSpace:
+      return LangAS::metal_constant;
+    case ParsedAttr::AT_MetalDeviceAddressSpace:
+      return LangAS::metal_device;
+    case ParsedAttr::AT_MetalThreadAddressSpace:
+      return LangAS::metal_thread;
+    case ParsedAttr::AT_MetalThreadgroupAddressSpace:
+      return LangAS::metal_threadgroup;
+    case ParsedAttr::AT_MetalThreadgroupImageblockAddressSpace:
+      return LangAS::metal_threadgroup_imageblock;
+    case ParsedAttr::AT_MetalRayDataAddressSpace:
+      return LangAS::metal_ray_data;
+    case ParsedAttr::AT_MetalObjectDataAddressSpace:
+      return LangAS::metal_object_data;
+    default:
+      return LangAS::Default;
+    }
+  }
+
   AttributeCommonInfo::Kind getKind() const {
     return AttributeCommonInfo::Kind(Info.AttrKind);
   }

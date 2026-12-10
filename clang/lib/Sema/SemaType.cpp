@@ -5595,6 +5595,27 @@ static TypeSourceInfo *GetFullTypeForDeclarator(TypeProcessingState &state,
                                         : ASIdx);
           EPI.TypeQuals.addAddressSpace(AS);
         }
+
+        // Metal: a member function has an address space in the same way, the
+        // one written after its parameters. Without one it stays the default
+        // address space, which every Metal address space converts to (see
+        // Qualifiers::isTargetAddressSpaceSupersetOf).
+        if (state.getSema().getLangOpts().Metal && IsClassMember()) {
+          LangAS ASIdx = LangAS::Default;
+          if (FTI.MethodQualifiers)
+            for (ParsedAttr &attr : FTI.MethodQualifiers->getAttributes()) {
+              LangAS ASIdxNew = attr.asMetalLangAS();
+              if (ASIdxNew == LangAS::Default)
+                continue;
+              if (DiagnoseMultipleAddrSpaceAttributes(S, ASIdx, ASIdxNew,
+                                                      attr.getLoc()))
+                D.setInvalidType(true);
+              else
+                ASIdx = ASIdxNew;
+            }
+          if (ASIdx != LangAS::Default)
+            EPI.TypeQuals.addAddressSpace(ASIdx);
+        }
         T = Context.getFunctionType(T, ParamTys, EPI);
       }
       break;
@@ -6893,6 +6914,8 @@ static void HandleAddressSpaceTypeAttribute(QualType &Type,
         S.getLangOpts().isSYCL() ? Attr.asSYCLLangAS() : Attr.asOpenCLLangAS();
     if (S.getLangOpts().HLSL)
       ASIdx = Attr.asHLSLLangAS();
+    if (S.getLangOpts().Metal)
+      ASIdx = Attr.asMetalLangAS();
 
     if (ASIdx == LangAS::Default)
       llvm_unreachable("Invalid address space");
@@ -6903,8 +6926,31 @@ static void HandleAddressSpaceTypeAttribute(QualType &Type,
       return;
     }
 
-    Type = S.Context.getAddrSpaceQualType(Type, ASIdx);
+    // The coherent qualifier of Metal is written before an address space as
+    // well as after it, and the two make one type: the address space always
+    // qualifies the type inside the coherent, `device coherent(device) float`.
+    if (const auto *Coherent =
+            dyn_cast_if_present<AttributedType>(Type.getTypePtr());
+        Coherent && Coherent->getAttrKind() == attr::MetalCoherent) {
+      QualType Qualified =
+          S.Context.getAddrSpaceQualType(Coherent->getModifiedType(), ASIdx);
+      Type = State.getAttributedType(Coherent->getAttr()->clone(S.Context),
+                                     Qualified, Qualified);
+    } else {
+      Type = S.Context.getAddrSpaceQualType(Type, ASIdx);
+    }
   }
+}
+
+/// Make the coherent qualifier of Metal: sugar around the type that leaves
+/// the canonical type as it is. The scope of the coherence is the argument
+/// of the qualifier, which the parser makes the device without one.
+static QualType handleMetalCoherentAttr(QualType Type, const ParsedAttr &Attr,
+                                        TypeProcessingState &State) {
+  Sema &S = State.getSema();
+  auto *Coherent = ::new (S.Context) MetalCoherentAttr(
+      S.Context, Attr, Attr.getArgAsIdent(0)->getIdentifierInfo());
+  return State.getAttributedType(Coherent, Type, Type);
 }
 
 static void HandleOverflowBehaviorAttr(QualType &Type, const ParsedAttr &Attr,
@@ -9349,6 +9395,12 @@ static void processTypeAttrs(TypeProcessingState &state, QualType &type,
     case ParsedAttr::AT_OpenCLLocalAddressSpace:
     case ParsedAttr::AT_OpenCLConstantAddressSpace:
     case ParsedAttr::AT_OpenCLGenericAddressSpace:
+    case ParsedAttr::AT_MetalDeviceAddressSpace:
+    case ParsedAttr::AT_MetalThreadAddressSpace:
+    case ParsedAttr::AT_MetalThreadgroupAddressSpace:
+    case ParsedAttr::AT_MetalThreadgroupImageblockAddressSpace:
+    case ParsedAttr::AT_MetalRayDataAddressSpace:
+    case ParsedAttr::AT_MetalObjectDataAddressSpace:
     case ParsedAttr::AT_AddressSpace:
     case ParsedAttr::AT_SYCLPrivateAddressSpace:
     case ParsedAttr::AT_SYCLGlobalAddressSpace:
@@ -9356,6 +9408,10 @@ static void processTypeAttrs(TypeProcessingState &state, QualType &type,
     case ParsedAttr::AT_SYCLConstantAddressSpace:
     case ParsedAttr::AT_SYCLGenericAddressSpace:
       HandleAddressSpaceTypeAttribute(type, attr, state);
+      attr.setUsedAsTypeAttr();
+      break;
+    case ParsedAttr::AT_MetalCoherent:
+      type = handleMetalCoherentAttr(type, attr, state);
       attr.setUsedAsTypeAttr();
       break;
     case ParsedAttr::AT_HLSLGroupSharedAddressSpace:

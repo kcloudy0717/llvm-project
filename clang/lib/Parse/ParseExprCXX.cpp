@@ -1226,7 +1226,10 @@ bool Parser::isLambdaSpecifier() {
                      tok::kw_constexpr, tok::kw_consteval, tok::kw_static,
                      tok::kw___private, tok::kw___global, tok::kw___local,
                      tok::kw___constant, tok::kw___generic, tok::kw_requires,
-                     tok::kw_noexcept) ||
+                     tok::kw_noexcept, tok::kw_device, tok::kw_thread,
+                     tok::kw_threadgroup, tok::kw_threadgroup_imageblock,
+                     tok::kw_ray_data, tok::kw_object_data, tok::kw_coherent,
+                     tok::kw_groupshared, ) ||
          Tok.isRegularKeywordAttribute() ||
          (Tok.is(tok::l_square) && NextToken().is(tok::l_square));
 }
@@ -1434,10 +1437,16 @@ ExprResult Parser::ParseLambdaExpressionAfterIntroducer(
 
     // Parse OpenCL addr space attribute.
     if (Tok.isOneOf(tok::kw___private, tok::kw___global, tok::kw___local,
-                    tok::kw___constant, tok::kw___generic)) {
+                    tok::kw___constant, tok::kw___generic, tok::kw_device,
+                    tok::kw_thread, tok::kw_threadgroup,
+                    tok::kw_threadgroup_imageblock, tok::kw_ray_data,
+                    tok::kw_object_data)) {
       ParseOpenCLQualifiers(DS.getAttributes());
       ConsumeToken();
     }
+    // The same for the coherent qualifier of Metal, which consumes itself.
+    if (Tok.is(tok::kw_coherent))
+      ParseMetalCoherentQualifier(DS.getAttributes());
 
     // We have called ActOnLambdaClosureQualifiers for parentheses-less cases
     // above.

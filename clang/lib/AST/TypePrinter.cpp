@@ -1891,6 +1891,21 @@ void TypePrinter::printAttributedBefore(const AttributedType *T,
     spaceBeforePlaceHolder(OS);
   }
 
+  // The coherent qualifier of Metal is printed after the address space of the
+  // type it qualifies and before the type: `device coherent(device) int`.
+  if (T->getAttrKind() == attr::MetalCoherent) {
+    T->getModifiedType().getQualifiers().print(
+        OS, Policy, /*appendSpaceIfNonEmpty=*/true);
+    OS << "coherent(";
+    if (auto *Coherent = dyn_cast_or_null<MetalCoherentAttr>(T->getAttr()))
+      OS << Coherent->getScope()->getName();
+    else
+      OS << "device";
+    OS << ") ";
+    printBefore(T->getModifiedType().getUnqualifiedType(), OS);
+    return;
+  }
+
   if (T->getAttrKind() == attr::AddressSpace)
     printBefore(T->getEquivalentType(), OS);
   else
@@ -1940,6 +1955,10 @@ void TypePrinter::printAttributedAfter(const AttributedType *T,
   SaveAndRestore MaybeSuppressCC(InsideCCAttribute, T->isCallingConv());
 
   printAfter(T->getModifiedType(), OS);
+
+  // The coherent qualifier of Metal is printed before the type.
+  if (T->getAttrKind() == attr::MetalCoherent)
+    return;
 
   // Some attributes are printed as qualifiers before the type, so we have
   // nothing left to do.
@@ -2776,6 +2795,20 @@ std::string Qualifiers::getAddrSpaceAsString(LangAS AS) {
     return "hlsl_output";
   case LangAS::hlsl_push_constant:
     return "hlsl_push_constant";
+  case LangAS::metal_device:
+    return "device";
+  case LangAS::metal_constant:
+    return "constant";
+  case LangAS::metal_thread:
+    return "thread";
+  case LangAS::metal_threadgroup:
+    return "threadgroup";
+  case LangAS::metal_threadgroup_imageblock:
+    return "threadgroup_imageblock";
+  case LangAS::metal_ray_data:
+    return "ray_data";
+  case LangAS::metal_object_data:
+    return "object_data";
   case LangAS::wasm_funcref:
     return "__funcref";
   case LangAS::amdgpu_barrier:

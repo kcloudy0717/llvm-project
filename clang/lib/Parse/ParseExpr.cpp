@@ -1083,6 +1083,9 @@ Parser::ParseCastExpression(CastParseKind ParseKind, bool isAddressOfOperand,
   case tok::kw___builtin_available:
     Res = ParseAvailabilityCheckExpr(Tok.getLocation());
     break;
+  case tok::kw_as_type: // primary-expression: [Metal] as_type<T>()
+    Res = ParseMetalAsType();
+    break;
   case tok::kw___builtin_va_arg:
   case tok::kw___builtin_offsetof:
   case tok::kw___builtin_choose_expr:
@@ -2342,6 +2345,46 @@ ExprResult Parser::ParseUnaryExprOrTypeTraitExpression() {
                                                     Operand.get(),
                                                     CastRange);
   return Operand;
+}
+
+/// Parse a Metal as_type expression:
+///     as_type '<' type-id '>' '(' assignment-expression ')'
+///
+ExprResult Parser::ParseMetalAsType() {
+  assert(Tok.is(tok::kw_as_type) && "Not an as_type expression");
+  IdentifierInfo *OpName = Tok.getIdentifierInfo();
+  SourceLocation OpLoc = ConsumeToken(); // 'as_type'
+
+  if (Tok.isNot(tok::less)) {
+    Diag(Tok, diag::err_expected) << tok::less;
+    return ExprError();
+  }
+  ConsumeToken(); // '<'
+
+  TypeResult Ty = ParseTypeName();
+  if (Ty.isInvalid()) {
+    SkipUntil(tok::greater, StopAtSemi);
+    return ExprError();
+  }
+  if (Tok.isNot(tok::greater)) {
+    Diag(Tok, diag::err_expected) << tok::greater;
+    SkipUntil(tok::greater, tok::r_paren, StopAtSemi);
+    return ExprError();
+  }
+  ConsumeToken(); // '>'
+
+  BalancedDelimiterTracker T(*this, tok::l_paren);
+  if (T.consumeOpen()) {
+    Diag(Tok, diag::err_expected_lparen_after) << OpName;
+    return ExprError();
+  }
+  ExprResult Value(ParseAssignmentExpression());
+  T.consumeClose();
+  if (Value.isInvalid())
+    return ExprError();
+
+  return Actions.ActOnAsTypeExpr(Value.get(), Ty.get(), OpLoc,
+                                 T.getCloseLocation());
 }
 
 ExprResult Parser::ParseBuiltinPrimaryExpression() {

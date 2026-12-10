@@ -10587,6 +10587,18 @@ Sema::ActOnFunctionDeclarator(Scope *S, Declarator &D, DeclContext *DC,
         Diag(D.getDeclSpec().getVirtualSpecLoc(), diag::err_auto_fn_virtual);
     }
 
+    // Metal: the coherent qualifier written after the parameters of a member
+    // function qualifies the object the function is called on. The address
+    // space written there became part of the method qualifiers when the type
+    // was built.
+    if (getLangOpts().Metal && isa<CXXMethodDecl>(NewFD)) {
+      if (const DeclSpec *Qualifiers = D.getFunctionTypeInfo().MethodQualifiers)
+        for (const ParsedAttr &AL : Qualifiers->getAttributes())
+          if (AL.getKind() == ParsedAttr::AT_MetalCoherent)
+            NewFD->addAttr(::new (Context) MetalCoherentAttr(
+                Context, AL, AL.getArgAsIdent(0)->getIdentifierInfo()));
+    }
+
     // C++ [dcl.fct.spec]p3:
     //  The inline specifier shall not appear on a block scope function
     //  declaration.

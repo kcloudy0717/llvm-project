@@ -59,6 +59,13 @@ static constexpr LangASMap FakeAddrSpaceMap = {
     {LangAS::hlsl_push_constant, 19},
     {LangAS::wasm_funcref, 20},
     {LangAS::amdgpu_barrier, 21},
+    {LangAS::metal_device, 22},
+    {LangAS::metal_constant, 23},
+    {LangAS::metal_thread, 24},
+    {LangAS::metal_threadgroup, 25},
+    {LangAS::metal_threadgroup_imageblock, 26},
+    {LangAS::metal_ray_data, 27},
+    {LangAS::metal_object_data, 28},
 };
 
 // TargetInfo Constructor.

@@ -2018,10 +2018,11 @@ CreateSemanticSpellings(const std::vector<FlattenedSpelling> &Spellings,
   std::set<std::string> Uniques;
   unsigned Idx = 0;
 
-  // If we have a need to have this many spellings we likely need to add an
-  // extra bit to the SpellingIndex in AttributeCommonInfo, then increase the
-  // value of SpellingNotCalculated there and here.
-  assert(Spellings.size() < 15 &&
+  // The SpellingIndex in AttributeCommonInfo is 8 bits wide, and the value of
+  // SpellingNotCalculated below has to stay out of the range of the indices.
+  // If there is a need to have this many spellings, the index needs more bits
+  // there, and SpellingNotCalculated there and here has to follow.
+  assert(Spellings.size() < 255 &&
          "Too many spellings, would step on SpellingNotCalculated in "
          "AttributeCommonInfo");
   for (auto I = Spellings.begin(), E = Spellings.end(); I != E; ++I, ++Idx) {
@@ -2056,7 +2057,7 @@ CreateSemanticSpellings(const std::vector<FlattenedSpelling> &Spellings,
     // enumerator.
     Ret += "    " + EnumName + " = " + utostr(Idx);
   }
-  Ret += ",\n  SpellingNotCalculated = 15\n";
+  Ret += ",\n  SpellingNotCalculated = 255\n";
   Ret += "\n  };\n\n";
   return Ret;
 }

@@ -82,6 +82,15 @@ enum class LangAS : unsigned {
   // AMDGPU address spaces
   amdgpu_barrier,
 
+  // Metal specific address spaces.
+  metal_device,
+  metal_constant,
+  metal_thread,
+  metal_threadgroup,
+  metal_threadgroup_imageblock,
+  metal_ray_data,
+  metal_object_data,
+
   // This denotes the count of language-specific address spaces and also
   // the offset added to the target-specific address spaces, which are usually
   // specified by address space attributes __attribute__(address_space(n))).

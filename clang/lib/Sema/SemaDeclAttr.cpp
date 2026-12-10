@@ -5724,6 +5724,18 @@ static void handleDeviceKernelAttr(Sema &S, Decl *D, const ParsedAttr &AL) {
   bool IsFunctionTemplate = FD && FD->getDescribedFunctionTemplate();
   llvm::Triple Triple = S.getASTContext().getTargetInfo().getTriple();
   const LangOptions &LangOpts = S.getLangOpts();
+  // Metal has no calling convention for its kernels and takes the qualifier
+  // as it is.
+  if (LangOpts.Metal) {
+    if (!FD) {
+      S.Diag(AL.getLoc(), diag::err_attribute_wrong_decl_type_str)
+          << AL << AL.isRegularKeywordAttribute() << "functions";
+      AL.setInvalid();
+      return;
+    }
+    handleSimpleAttribute<DeviceKernelAttr>(S, D, AL);
+    return;
+  }
   // OpenCL has its own error messages.
   if (!LangOpts.OpenCL && FD && !FD->isExternallyVisible()) {
     S.Diag(AL.getLoc(), diag::err_hidden_device_kernel) << FD;
@@ -7713,6 +7725,14 @@ ProcessDeclAttribute(Sema &S, Decl *D, const ParsedAttr &AL,
 
   if (MustDelayArgs) {
     AL.handleAttrWithDelayedArgs(S, D);
+    return;
+  }
+
+  // The function_groups of Metal is a statement attribute that is written on
+  // a declaration with an initializer as well.
+  if (AL.getKind() == ParsedAttr::AT_MetalFunctionGroups) {
+    D->addAttr(::new (S.getASTContext())
+                   MetalFunctionGroupsAttr(S.getASTContext(), AL));
     return;
   }
 

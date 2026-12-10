@@ -451,6 +451,7 @@ def ObjCNonFragileRuntime
     : LangOpt<"", "LangOpts.ObjCRuntime.allowsClassStubs()">;
 
 def HLSL : LangOpt<"HLSL">;
+def Metal : LangOpt<"Metal">;
 
 // Language option for CMSE extensions
 def Cmse : LangOpt<"Cmse">;
@@ -5691,4 +5692,190 @@ def Personality : InheritableAttr {
   let Args = [DeclArgument<Function, "Routine">];
   let Subjects = SubjectList<[Function]>;
   let Documentation = [PersonalityDocs];
+}
+
+// Metal.
+
+// The address space qualifiers of Metal. 'constant' is OpenCL's attribute: the
+// two languages share the token, and one spelling belongs to one attribute in
+// one syntax.
+def MetalDeviceAddressSpace : TypeAttr {
+  let Spellings = [CustomKeyword<"device">];
+  let LangOpts = [Metal];
+  let Documentation = [Undocumented];
+}
+
+def MetalThreadAddressSpace : TypeAttr {
+  let Spellings = [CustomKeyword<"thread">];
+  let LangOpts = [Metal];
+  let Documentation = [Undocumented];
+}
+
+def MetalThreadgroupAddressSpace : TypeAttr {
+  let Spellings = [CustomKeyword<"threadgroup">];
+  let LangOpts = [Metal];
+  let Documentation = [Undocumented];
+}
+
+def MetalThreadgroupImageblockAddressSpace : TypeAttr {
+  let Spellings = [CustomKeyword<"threadgroup_imageblock">];
+  let LangOpts = [Metal];
+  let Documentation = [Undocumented];
+}
+
+def MetalRayDataAddressSpace : TypeAttr {
+  let Spellings = [CustomKeyword<"ray_data">];
+  let LangOpts = [Metal];
+  let Documentation = [Undocumented];
+}
+
+def MetalObjectDataAddressSpace : TypeAttr {
+  let Spellings = [CustomKeyword<"object_data">];
+  let LangOpts = [Metal];
+  let Documentation = [Undocumented];
+}
+
+// The coherent qualifier of Metal: a qualifier of the type it is written in,
+// with the scope of the coherence as its argument (device or system).
+def MetalCoherent : TypeAttr {
+  let Spellings = [CustomKeyword<"coherent">];
+  let Args = [IdentifierArgument<"Scope">];
+  let LangOpts = [Metal];
+  let Documentation = [Undocumented];
+}
+
+// The function qualifiers of Metal. The keyword 'kernel' is OpenCL's token and
+// keeps OpenCL's attribute; this one is its spelling in brackets.
+def MetalKernel : InheritableAttr {
+  let Spellings = [CXX11<"", "kernel", 201103>];
+  let Subjects = SubjectList<[Function], ErrorDiag>;
+  let LangOpts = [Metal];
+  let SimpleHandler = 1;
+  let Documentation = [Undocumented];
+}
+
+def MetalVertex : InheritableAttr {
+  let Spellings = [CustomKeyword<"vertex">, CXX11<"", "vertex", 201103>];
+  let Subjects = SubjectList<[Function], ErrorDiag>;
+  let LangOpts = [Metal];
+  let SimpleHandler = 1;
+  let Documentation = [Undocumented];
+}
+
+def MetalFragment : InheritableAttr {
+  let Spellings = [CustomKeyword<"fragment">, CXX11<"", "fragment", 201103>];
+  let Subjects = SubjectList<[Function], ErrorDiag>;
+  let LangOpts = [Metal];
+  let SimpleHandler = 1;
+  let Documentation = [Undocumented];
+}
+
+// The attributes of Metal that mean nothing to a type checker, as one
+// attribute: the parser skips their arguments unread, and the attribute stays
+// on what it is written on with its range. The names are those of Apple's
+// Metal compiler.
+def MetalAttribute : Attr {
+  let Spellings = [CXX11<"", "accept_intersection", 201103>,
+                 CXX11<"", "alias_implicit_imageblock", 201103>,
+                 CXX11<"", "alias_implicit_imageblock_color", 201103>,
+                 CXX11<"", "amplification_count", 201103>,
+                 CXX11<"", "amplification_id", 201103>,
+                 CXX11<"", "attribute", 201103>,
+                 CXX11<"", "barycentric_coord", 201103>,
+                 CXX11<"", "base_instance", 201103>,
+                 CXX11<"", "base_vertex", 201103>, CXX11<"", "buffer", 201103>,
+                 CXX11<"", "center_no_perspective", 201103>,
+                 CXX11<"", "center_perspective", 201103>,
+                 CXX11<"", "centroid_no_perspective", 201103>,
+                 CXX11<"", "centroid_perspective", 201103>,
+                 CXX11<"", "clip_distance", 201103>, CXX11<"", "color", 201103>,
+                 CXX11<"", "continue_search", 201103>,
+                 CXX11<"", "curve_parameter", 201103>,
+                 CXX11<"", "depth", 201103>, CXX11<"", "direction", 201103>,
+                 CXX11<"", "dispatch_quadgroups_per_threadgroup", 201103>,
+                 CXX11<"", "dispatch_simdgroups_per_threadgroup", 201103>,
+                 CXX11<"", "dispatch_threads_per_threadgroup", 201103>,
+                 CXX11<"", "distance", 201103>,
+                 CXX11<"", "early_fragment_tests", 201103>,
+                 CXX11<"", "flat", 201103>, CXX11<"", "front_facing", 201103>,
+                 CXX11<"", "function_constant", 201103>,
+                 CXX11<"", "function_id", 201103>,
+                 CXX11<"", "geometry_id", 201103>,
+                 CXX11<"", "geometry_intersection_function_table_offset", 201103>,
+                 CXX11<"", "grid_origin", 201103>,
+                 CXX11<"", "grid_size", 201103>, CXX11<"", "host_name", 201103>,
+                 CXX11<"", "id", 201103>, CXX11<"", "imageblock_data", 201103>,
+                 CXX11<"", "instance_id", 201103>,
+                 CXX11<"", "instance_intersection_function_table_offset", 201103>,
+                 CXX11<"", "intersection", 201103>,
+                 CXX11<"", "invariant", 201103>,
+                 CXX11<"", "key_frame_count", 201103>,
+                 CXX11<"", "max_distance", 201103>,
+                 CXX11<"", "max_total_threadgroups_per_mesh_grid", 201103>,
+                 CXX11<"", "max_total_threads_per_threadgroup", 201103>,
+                 CXX11<"", "mesh", 201103>, CXX11<"", "min_distance", 201103>,
+                 CXX11<"", "motion_end_time", 201103>,
+                 CXX11<"", "motion_start_time", 201103>,
+                 CXX11<"", "object", 201103>,
+                 CXX11<"", "object_to_world_transform", 201103>,
+                 CXX11<"", "opaque", 201103>, CXX11<"", "origin", 201103>,
+                 CXX11<"", "patch", 201103>, CXX11<"", "patch_id", 201103>,
+                 CXX11<"", "payload", 201103>,
+                 CXX11<"", "pixel_position_in_tile", 201103>,
+                 CXX11<"", "pixels_per_tile", 201103>,
+                 CXX11<"", "point_coord", 201103>,
+                 CXX11<"", "point_size", 201103>, CXX11<"", "position", 201103>,
+                 CXX11<"", "position_in_patch", 201103>,
+                 CXX11<"", "post_depth_coverage", 201103>,
+                 CXX11<"", "primitive_culled", 201103>,
+                 CXX11<"", "primitive_data", 201103>,
+                 CXX11<"", "primitive_id", 201103>,
+                 CXX11<"", "quadgroup_index_in_threadgroup", 201103>,
+                 CXX11<"", "quadgroups_per_threadgroup", 201103>,
+                 CXX11<"", "raster_order_group", 201103>,
+                 CXX11<"", "render_target_array_index", 201103>,
+                 CXX11<"", "required_threads_per_threadgroup", 201103>,
+                 CXX11<"", "sample_id", 201103>,
+                 CXX11<"", "sample_mask", 201103>,
+                 CXX11<"", "sample_no_perspective", 201103>,
+                 CXX11<"", "sample_perspective", 201103>,
+                 CXX11<"", "sampler", 201103>, CXX11<"", "shared", 201103>,
+                 CXX11<"", "simdgroup_index_in_threadgroup", 201103>,
+                 CXX11<"", "simdgroups_per_threadgroup", 201103>,
+                 CXX11<"", "stage_in", 201103>, CXX11<"", "stencil", 201103>,
+                 CXX11<"", "stitchable", 201103>, CXX11<"", "texture", 201103>,
+                 CXX11<"", "thread_execution_width", 201103>,
+                 CXX11<"", "thread_index_in_quadgroup", 201103>,
+                 CXX11<"", "thread_index_in_simdgroup", 201103>,
+                 CXX11<"", "thread_index_in_threadgroup", 201103>,
+                 CXX11<"", "thread_position_in_grid", 201103>,
+                 CXX11<"", "thread_position_in_threadgroup", 201103>,
+                 CXX11<"", "threadgroup", 201103>,
+                 CXX11<"", "threadgroup_position_in_grid", 201103>,
+                 CXX11<"", "threadgroups_per_grid", 201103>,
+                 CXX11<"", "threads_per_grid", 201103>,
+                 CXX11<"", "threads_per_simdgroup", 201103>,
+                 CXX11<"", "threads_per_threadgroup", 201103>,
+                 CXX11<"", "tile_index", 201103>, CXX11<"", "time", 201103>,
+                 CXX11<"", "user", 201103>,
+                 CXX11<"", "user_annotation", 201103>,
+                 CXX11<"", "user_data_buffer", 201103>,
+                 CXX11<"", "user_instance_id", 201103>,
+                 CXX11<"", "vertex_id", 201103>,
+                 CXX11<"", "viewport_array_index", 201103>,
+                 CXX11<"", "visible", 201103>,
+                 CXX11<"", "world_space_direction", 201103>,
+                 CXX11<"", "world_space_origin", 201103>,
+                 CXX11<"", "world_to_object_transform", 201103>];
+  let LangOpts = [Metal];
+  let SimpleHandler = 1;
+  let Documentation = [Undocumented];
+}
+
+// function_groups is written on statements and on declarations with an
+// initializer alike.
+def MetalFunctionGroups : StmtAttr {
+  let Spellings = [CXX11<"", "function_groups", 201103>];
+  let LangOpts = [Metal];
+  let Documentation = [Undocumented];
 }

@@ -2398,6 +2398,7 @@ private:
   void ParseBorlandTypeAttributes(ParsedAttributes &attrs);
   void ParseOpenCLKernelAttributes(ParsedAttributes &attrs);
   void ParseOpenCLQualifiers(ParsedAttributes &Attrs);
+  void ParseMetalCoherentQualifier(ParsedAttributes &Attrs);
   void ParseNullabilityTypeSpecifiers(ParsedAttributes &attrs);
   void ParseCUDAFunctionAttributes(ParsedAttributes &attrs);
   void ParseHLSLQualifiers(ParsedAttributes &Attrs);
@@ -4199,6 +4200,12 @@ private:
   /// [GNU]   offsetof-member-designator '[' expression ']'
   /// \endverbatim
   ExprResult ParseBuiltinPrimaryExpression();
+
+  /// Parse a Metal as_type expression, a bit cast in the syntax of a template:
+  /// \verbatim
+  /// as_type '<' type-id '>' '(' assignment-expression ')'
+  /// \endverbatim
+  ExprResult ParseMetalAsType();
 
   /// Parse a __builtin_sycl_unique_stable_name expression.  Accepts a type-id
   /// as a parameter.

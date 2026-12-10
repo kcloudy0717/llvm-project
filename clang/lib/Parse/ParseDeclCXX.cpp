@@ -4598,6 +4598,42 @@ bool Parser::ParseCXX11AttributeArgs(
     return true;
   }
 
+  // The attributes of Metal are taken as they are written: their arguments
+  // are the business of the Metal toolchain, so the tokens are skipped
+  // unread, balanced, and nothing is diagnosed about them.
+  if (LO.Metal && !ScopeName) {
+    switch (ParsedAttr::getParsedKind(AttrName, nullptr,
+                                      AttributeCommonInfo::AS_CXX11)) {
+    case ParsedAttr::AT_MetalAttribute:
+    case ParsedAttr::AT_MetalFunctionGroups: {
+      BalancedDelimiterTracker T(*this, tok::l_paren);
+      T.consumeOpen();
+      // The closing parenthesis stays for consumeClose().
+      for (unsigned Depth = 1;
+           Depth > 0 && !isEofOrEom() && !Tok.is(tok::code_completion);) {
+        if (Tok.is(tok::l_paren))
+          ++Depth;
+        else if (Tok.is(tok::r_paren) && --Depth == 0)
+          break;
+        ConsumeAnyToken();
+      }
+      if (Tok.is(tok::code_completion)) {
+        cutOffParsing();
+        return true;
+      }
+      T.consumeClose();
+      SourceLocation RParen = T.getCloseLocation();
+      Attrs.addNew(AttrName, SourceRange(AttrNameLoc, RParen),
+                   AttributeScopeInfo(), nullptr, 0, Form);
+      if (EndLoc)
+        *EndLoc = RParen;
+      return true;
+    }
+    default:
+      break;
+    }
+  }
+
   unsigned NumArgs;
   // Some Clang-scoped attributes have some special parsing behavior.
   if (ScopeName && (ScopeName->isStr("clang") || ScopeName->isStr("_Clang")))

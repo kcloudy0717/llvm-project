@@ -53,6 +53,7 @@
 #include "clang/Sema/SemaHLSL.h"
 #include "clang/Sema/SemaHexagon.h"
 #include "clang/Sema/SemaInternal.h"
+#include "clang/Sema/SemaMetal.h"
 #include "clang/Sema/SemaObjC.h"
 #include "clang/Sema/SemaOpenACC.h"
 #include "clang/Sema/SemaOpenMP.h"
@@ -4163,6 +4164,11 @@ bool Sema::MergeFunctionDecl(FunctionDecl *New, NamedDecl *&OldD, Scope *S,
         NewQType = ResQT;
     }
 
+    // Metal: a function of one of the three kinds is redeclared with its
+    // qualifier, and a function that is none of them without one.
+    if (getLangOpts().Metal && Metal().CheckRedeclaration(New, Old))
+      return true;
+
     QualType OldReturnType = OldType->getReturnType();
     QualType NewReturnType = cast<FunctionType>(NewQType)->getReturnType();
     if (OldReturnType != NewReturnType) {
@@ -7929,9 +7935,11 @@ NamedDecl *Sema::ActOnVariableDeclarator(
     SC = SC_None;
   }
 
-  if (getLangOpts().CPlusPlus11 && SCSpec == DeclSpec::SCS_register &&
-      !D.getAsmLabel() && !getSourceManager().isInSystemMacro(
-                              D.getDeclSpec().getStorageClassSpecLoc())) {
+  // In Metal the specifier is refused, once, by its type specifiers.
+  if (getLangOpts().CPlusPlus11 && !getLangOpts().Metal &&
+      SCSpec == DeclSpec::SCS_register && !D.getAsmLabel() &&
+      !getSourceManager().isInSystemMacro(
+          D.getDeclSpec().getStorageClassSpecLoc())) {
     // In C++11, the 'register' storage class specifier is deprecated.
     // Suppress the warning in system macros, it's used in macros in some
     // popular C system headers, such as in glibc's htonl() macro.
@@ -8234,6 +8242,11 @@ NamedDecl *Sema::ActOnVariableDeclarator(
       Diag(D.getDeclSpec().getThreadStorageClassSpecLoc(),
            diag::err_thread_non_global)
         << DeclSpec::getSpecifierName(TSCS);
+    else if (getLangOpts().Metal)
+      // Metal has no thread-local storage at all.
+      Diag(D.getDeclSpec().getThreadStorageClassSpecLoc(),
+           diag::err_metal_unsupported)
+          << "'thread_local'";
     else if (!Context.getTargetInfo().isTLSSupported()) {
       if (getLangOpts().CUDA || getLangOpts().isTargetDevice()) {
         // Postpone error emission until we've collected attributes required to
@@ -9065,6 +9078,12 @@ void Sema::CheckVariableDeclarationType(VarDecl *NewVD) {
   if (T->isUndeducedType())
     return;
 
+  // Metal looks at a variable of a template in the template, and one whose
+  // type is of a template parameter where it is instantiated
+  // (`BuildVariableInstantiation`).
+  if (getLangOpts().Metal && !inTemplateInstantiation())
+    Metal().CheckVariableDeclaration(NewVD);
+
   if (NewVD->hasAttrs())
     CheckAlignasUnderalignment(NewVD);
 
@@ -9091,13 +9110,11 @@ void Sema::CheckVariableDeclarationType(VarDecl *NewVD) {
   // This includes arrays of objects with address space qualifiers, but not
   // automatic variables that point to other address spaces.
   // ISO/IEC TR 18037 S5.1.2. A variable of Metal in a function may sit in the
-  // thread or the threadgroup address space, in an imageblock of a threadgroup
-  // too, and in no other.
+  // thread or the threadgroup address space, and in no other.
   const LangAS LocalSpace = T.getAddressSpace();
-  const bool MetalLocal = getLangOpts().Metal &&
-                          (LocalSpace == LangAS::metal_thread ||
-                           LocalSpace == LangAS::metal_threadgroup ||
-                           LocalSpace == LangAS::metal_threadgroup_imageblock);
+  const bool MetalLocal =
+      getLangOpts().Metal && (LocalSpace == LangAS::metal_thread ||
+                              LocalSpace == LangAS::metal_threadgroup);
   if (!getLangOpts().OpenCL && !MetalLocal && NewVD->hasLocalStorage() &&
       LocalSpace != LangAS::Default) {
     Diag(NewVD->getLocation(), diag::err_as_qualified_auto_decl) << 0;
@@ -10564,6 +10581,13 @@ Sema::ActOnFunctionDeclarator(Scope *S, Declarator &D, DeclContext *DC,
         FunctionTemplate->setInvalidDecl();
     }
 
+    // Metal has no virtual member functions: the word is refused where it is
+    // written, whatever it is written on.
+    if (getLangOpts().Metal && isVirtual)
+      Diag(D.getDeclSpec().getVirtualSpecLoc(),
+           diag::err_metal_unsupported_plural)
+          << "virtual member functions";
+
     // C++ [dcl.fct.spec]p5:
     //   The virtual specifier shall only be used in declarations of
     //   nonstatic class member functions that appear within a
@@ -10976,6 +11000,16 @@ Sema::ActOnFunctionDeclarator(Scope *S, Declarator &D, DeclContext *DC,
       Diag(NewFD->getLocation(), diag::err_return_value_with_address_space);
       NewFD->setInvalidDecl();
     }
+  } else if (getLangOpts().Metal) {
+    // The return value of no function of Metal is in an address space but
+    // `thread`, the one of every value. A pointer or a reference returns the
+    // address space of what it points to.
+    LangAS AddressSpace = NewFD->getReturnType().getAddressSpace();
+    if (AddressSpace != LangAS::Default &&
+        AddressSpace != LangAS::metal_thread) {
+      Diag(NewFD->getLocation(), diag::err_metal_return_value_address_space);
+      NewFD->setInvalidDecl();
+    }
   }
 
   if (!getLangOpts().CPlusPlus) {
@@ -11147,6 +11181,11 @@ Sema::ActOnFunctionDeclarator(Scope *S, Declarator &D, DeclContext *DC,
     }
 
     // Perform semantic checking on the function declaration.
+    // In Metal no function is named `main`, whatever it returns and takes.
+    if (getLangOpts().Metal && !NewFD->isInvalidDecl() &&
+        Metal().CheckFunctionName(D, NewFD))
+      NewFD->setInvalidDecl();
+
     if (!NewFD->isInvalidDecl() && NewFD->isMain())
       CheckMain(NewFD, D.getDeclSpec());
 
@@ -11165,6 +11204,11 @@ Sema::ActOnFunctionDeclarator(Scope *S, Declarator &D, DeclContext *DC,
             !D.isRedeclaration() ||
             Previous.getResultKind() != LookupResultKind::FoundOverloaded) &&
            "previous declaration set still overloaded");
+
+    // Metal looks at the function once it is merged with the declaration
+    // before it.
+    if (getLangOpts().Metal)
+      Metal().CheckFunctionDeclarator(NewFD);
 
     NamedDecl *PrincipalDecl = (FunctionTemplate
                                 ? cast<NamedDecl>(FunctionTemplate)
@@ -12946,6 +12990,10 @@ void Sema::CheckMain(FunctionDecl *FD, const DeclSpec &DS) {
   // Functions named main in hlsl are default entries, but don't have specific
   // signatures they are required to conform to.
   if (getLangOpts().HLSL)
+    return;
+
+  // In Metal no function is named `main`, which its rule says already.
+  if (getLangOpts().Metal)
     return;
 
   QualType T = FD->getType();
@@ -14827,6 +14875,17 @@ void Sema::ActOnUninitializedDecl(Decl *RealDecl) {
       }
     }
 
+    // The same for Metal: a definition in the constant address space, which
+    // is the one of every variable at program scope, is initialized.
+    if (!Var->isInvalidDecl() && getLangOpts().Metal &&
+        Var->isThisDeclarationADefinition() &&
+        Var->getType().getAddressSpace() == LangAS::metal_constant &&
+        !Var->getInit()) {
+      Diag(Var->getLocation(), diag::err_metal_constant_uninitialized);
+      Var->setInvalidDecl();
+      return;
+    }
+
     // HLSL variable with the `vk::constant_id` attribute must be initialized.
     if (!Var->isInvalidDecl() && Var->hasAttr<HLSLVkConstantIdAttr>()) {
       Diag(Var->getLocation(), diag::err_specialization_const);
@@ -16009,8 +16068,9 @@ Decl *Sema::ActOnParamDeclarator(Scope *S, Declarator &D,
   if (DS.getStorageClassSpec() == DeclSpec::SCS_register) {
     SC = SC_Register;
     // In C++11, the 'register' storage class specifier is deprecated.
-    // In C++17, it is not allowed, but we tolerate it as an extension.
-    if (getLangOpts().CPlusPlus11) {
+    // In C++17, it is not allowed, but we tolerate it as an extension. In
+    // Metal it is refused, once, by its type specifiers.
+    if (getLangOpts().CPlusPlus11 && !getLangOpts().Metal) {
       Diag(DS.getStorageClassSpecLoc(), getLangOpts().CPlusPlus17
                                             ? diag::ext_register_storage_class
                                             : diag::warn_deprecated_register)
@@ -16094,6 +16154,10 @@ Decl *Sema::ActOnParamDeclarator(Scope *S, Declarator &D,
   ParmVarDecl *New =
       CheckParameter(Context.getTranslationUnitDecl(), D.getBeginLoc(),
                      D.getIdentifierLoc(), II, parmDeclType, TInfo, SC);
+  // The coherent qualifier of Metal on the type of the parameter, said after
+  // its address space.
+  if (getLangOpts().Metal)
+    Metal().CheckCoherentParameter(D);
 
   if (D.isInvalidType())
     New->setInvalidDecl();
@@ -16284,7 +16348,11 @@ ParmVarDecl *Sema::CheckParameter(DeclContext *DC, SourceLocation StartLoc,
       // HLSL allows function arguments to be qualified with an address space
       // if the groupshared annotation is used.
       !(getLangOpts().HLSL &&
-        T.getAddressSpace() == LangAS::hlsl_groupshared)) {
+        T.getAddressSpace() == LangAS::hlsl_groupshared) &&
+      // A parameter of Metal may sit in the thread address space, and an
+      // array in any address space: it is a pointer.
+      !(getLangOpts().Metal &&
+        (T->isArrayType() || T.getAddressSpace() == LangAS::metal_thread))) {
     Diag(NameLoc, diag::err_arg_with_address_space);
     New->setInvalidDecl();
   }
@@ -19708,6 +19776,11 @@ FieldDecl *Sema::HandleField(Scope *S, RecordDecl *Record,
   if (NewFD->isInvalidDecl())
     Record->setInvalidDecl();
 
+  // The coherent qualifier of Metal on the type of the field, said after its
+  // address space.
+  if (getLangOpts().Metal)
+    Metal().CheckCoherentField(D);
+
   if (D.getDeclSpec().isModulePrivateSpecified())
     NewFD->setModulePrivate();
 
@@ -19762,8 +19835,11 @@ FieldDecl *Sema::CheckFieldDecl(DeclarationName Name, QualType T,
     }
   }
 
-  // TR 18037 does not allow fields to be declared with address space
-  if (T.hasAddressSpace() || T->isDependentAddressSpaceType() ||
+  // TR 18037 does not allow fields to be declared with address space. One of
+  // Metal may sit in the thread address space.
+  if ((T.hasAddressSpace() &&
+       !(getLangOpts().Metal && T.getAddressSpace() == LangAS::metal_thread)) ||
+      T->isDependentAddressSpaceType() ||
       T->getBaseElementTypeUnsafe()->isDependentAddressSpaceType()) {
     Diag(Loc, diag::err_field_with_address_space);
     Record->setInvalidDecl();

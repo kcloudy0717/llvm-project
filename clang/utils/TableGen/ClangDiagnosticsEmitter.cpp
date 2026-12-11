@@ -1421,6 +1421,7 @@ static bool isExemptAtStart(StringRef Text) {
       .Case("GNUstep", true)
       .Case("IBOutletCollection", true)
       .Case("Itanium", true)
+      .Case("Metal", true)
       .Case("Microsoft", true)
       .Case("Neon", true)
       .StartsWith("NSInvocation", true) // NSInvocation, NSInvocation's

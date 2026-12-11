@@ -5055,6 +5055,10 @@ void Sema::CheckConstructorCall(FunctionDecl *FDecl, QualType ThisType,
 
 bool Sema::CheckFunctionCall(FunctionDecl *FDecl, CallExpr *TheCall,
                              const FunctionProtoType *Proto) {
+  // A kernel, vertex or fragment function of Metal is called by none.
+  if (getLangOpts().Metal && !inTemplateInstantiation())
+    Metal().CheckCall(FDecl, TheCall->getCallee()->getEndLoc());
+
   bool IsMemberOperatorCall = isa<CXXOperatorCallExpr>(TheCall) &&
                               isa<CXXMethodDecl>(FDecl);
   bool IsMemberFunction = isa<CXXMemberCallExpr>(TheCall) ||

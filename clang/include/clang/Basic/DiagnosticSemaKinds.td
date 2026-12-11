@@ -14734,4 +14734,60 @@ def err_metal_builtin_num_args
 def err_metal_builtin_type
     : Error<"the arguments of the call to the builtin %0 do not fit the types "
             "it takes%select{|, which give a result of type %1}2">;
+
+// The restrictions of Metal, in the words Apple's compiler has for them.
+def err_metal_pointer_address_space
+    : Error<"%select{pointer|reference}0 type must have explicit address space "
+            "qualifier">;
+def err_metal_program_scope_variable
+    : Error<"program scope variable must reside in constant address space">;
+def err_metal_constant_uninitialized
+    : Error<"variable in constant address space must be initialized">;
+def err_metal_static_local
+    : Error<"variables in function scope cannot be declared static">;
+def err_metal_function_return_type
+    : Error<"invalid return type %0 for %select{kernel|vertex|fragment}1 "
+            "function">;
+def err_metal_function_named_main
+    : Error<"%select{kernel|vertex|fragment|non-qualified}0 function cannot be "
+            "called 'main'">;
+def err_metal_kernel_static_storage
+    : Error<"kernel function cannot have static storage class">;
+def err_metal_call_of_function
+    : Error<"call to %select{kernel|vertex|fragment}0 function %1">;
+def err_metal_return_value_address_space
+    : Error<"return value cannot be qualified with address space">;
+def err_metal_kernel_member_function
+    : Error<"kernel function cannot be a member function">;
+def err_metal_redeclaration_qualified
+    : Error<"function %0 is %select{%2 |not }1qualified but previous declaration "
+            "is %select{%4 |not }3qualified">;
+def err_metal_input_declaration
+    : Error<"invalid type %0 for input declaration in a "
+            "%select{kernel|vertex|fragment}1 function">;
+def err_metal_implicit_color_input
+    : Error<"invalid implicit color input %select{declaration|declarations}0">;
+def note_metal_color_attribute_explicit
+    : Note<"'color' attribute must be made explicit">;
+def err_metal_threadgroup_local
+    : Error<"variables in the threadgroup address space cannot be declared in a "
+            "%select{non-qualified|vertex|fragment}0 function">;
+def err_metal_coherent_pointer
+    : Error<"%select{pointer|reference}0 to address space other than device may not "
+            "be coherent-qualified">;
+def err_metal_coherent_automatic
+    : Error<"automatic variable may not be qualified with coherent">;
+def err_metal_coherent_on_parameter
+    : Error<"parameter may not be qualified with coherent">;
+def err_metal_coherent_on_field
+    : Error<"field may not be qualified with coherent">;
+def err_metal_coherent_object
+    : Error<"%select{default address space|address space '%1'}0 is incompatible with "
+            "'coherent'">;
+def err_metal_coherent_scope
+    : Error<"invalid argument to coherent qualifier">;
+def err_metal_unsupported : Error<"%0 is not supported in Metal">;
+def err_metal_unsupported_plural : Error<"%0 are not supported in Metal">;
+def err_metal_register
+    : Error<"Metal does not support the 'register' storage class specifier">;
 } // end of sema component.

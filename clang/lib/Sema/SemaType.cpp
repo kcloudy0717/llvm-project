@@ -38,6 +38,7 @@
 #include "clang/Sema/ScopeInfo.h"
 #include "clang/Sema/SemaCUDA.h"
 #include "clang/Sema/SemaHLSL.h"
+#include "clang/Sema/SemaMetal.h"
 #include "clang/Sema/SemaObjC.h"
 #include "clang/Sema/SemaOpenMP.h"
 #include "clang/Sema/Template.h"
@@ -4937,6 +4938,9 @@ static TypeSourceInfo *GetFullTypeForDeclarator(TypeProcessingState &state,
         }
       }
 
+      // Metal: the pointee of a pointer has an address space.
+      if (LangOpts.Metal)
+        S.Metal().CheckPointer(T, D, chunkIndex);
       T = S.BuildPointerType(T, DeclType.Loc, Name);
       if (DeclType.Ptr.TypeQuals)
         T = S.BuildQualifiedType(T, DeclType.Loc, DeclType.Ptr.TypeQuals);
@@ -4958,6 +4962,9 @@ static TypeSourceInfo *GetFullTypeForDeclarator(TypeProcessingState &state,
         D.setInvalidType(true);
         // Build the type anyway.
       }
+      // Metal: the pointee of a reference has an address space.
+      if (LangOpts.Metal)
+        S.Metal().CheckPointer(T, D, chunkIndex);
       T = S.BuildReferenceType(T, DeclType.Ref.LValueRef, DeclType.Loc, Name);
 
       if (DeclType.Ref.HasRestrict)
@@ -5605,13 +5612,18 @@ static TypeSourceInfo *GetFullTypeForDeclarator(TypeProcessingState &state,
         if (state.getSema().getLangOpts().Metal && IsClassMember()) {
           LangAS ASIdx = LangAS::Default;
           LangAS Coherent = LangAS::Default;
+          SourceLocation CoherentLoc;
+          bool CoherentScope = true;
           if (FTI.MethodQualifiers)
             for (ParsedAttr &attr : FTI.MethodQualifiers->getAttributes()) {
               if (attr.getKind() == ParsedAttr::AT_MetalCoherent) {
-                StringRef Scope =
-                    attr.getArgAsIdent(0)->getIdentifierInfo()->getName();
-                Coherent = Scope == "system" ? LangAS::metal_system_coherent
-                                             : LangAS::metal_device_coherent;
+                IdentifierLoc *Scope = attr.getArgAsIdent(0);
+                Coherent = Scope->getIdentifierInfo()->getName() == "system"
+                               ? LangAS::metal_system_coherent
+                               : LangAS::metal_device_coherent;
+                CoherentLoc = attr.getLoc();
+                CoherentScope = S.Metal().CheckCoherentScope(
+                    Scope->getIdentifierInfo()->getName(), Scope->getLoc());
                 continue;
               }
               LangAS ASIdxNew = attr.asMetalLangAS();
@@ -5623,11 +5635,24 @@ static TypeSourceInfo *GetFullTypeForDeclarator(TypeProcessingState &state,
               else
                 ASIdx = ASIdxNew;
             }
-          // The coherent qualifier makes the device address space another one.
-          if (Coherent != LangAS::Default && ASIdx == LangAS::metal_device)
-            ASIdx = Coherent;
-          if (ASIdx != LangAS::Default)
+          // The coherent qualifier makes the device address space another one,
+          // and with any other it qualifies nothing.
+          if (CoherentScope && Coherent != LangAS::Default) {
+            if (ASIdx == LangAS::metal_device)
+              ASIdx = Coherent;
+            else
+              S.Diag(CoherentLoc, diag::err_metal_coherent_object)
+                  << !(ASIdx == LangAS::Default ||
+                       ASIdx == LangAS::metal_thread)
+                  << Qualifiers::getAddrSpaceAsString(ASIdx);
+          }
+          if (ASIdx != LangAS::Default) {
             EPI.TypeQuals.addAddressSpace(ASIdx);
+            // The constant address space is read-only: the member function
+            // is a const one.
+            if (ASIdx == LangAS::metal_constant)
+              EPI.TypeQuals.addConst();
+          }
         }
         T = Context.getFunctionType(T, ParamTys, EPI);
       }
@@ -5808,6 +5833,7 @@ static TypeSourceInfo *GetFullTypeForDeclarator(TypeProcessingState &state,
       SourceLocation Loc = D.getBeginLoc();
       SourceRange RemovalRange;
       unsigned I;
+      std::string Quals;
       if (D.isFunctionDeclarator(I)) {
         SmallVector<SourceLocation, 4> RemovalLocs;
         const DeclaratorChunk &Chunk = D.getTypeObject(I);
@@ -5816,10 +5842,19 @@ static TypeSourceInfo *GetFullTypeForDeclarator(TypeProcessingState &state,
         if (Chunk.Fun.hasRefQualifier())
           RemovalLocs.push_back(Chunk.Fun.getRefQualifierLoc());
 
-        if (Chunk.Fun.hasMethodTypeQualifiers())
+        if (Chunk.Fun.hasMethodTypeQualifiers()) {
           Chunk.Fun.MethodQualifiers->forEachQualifier(
               [&](DeclSpec::TQ TypeQual, StringRef QualName,
                   SourceLocation SL) { RemovalLocs.push_back(SL); });
+          // An address space of Metal is such a qualifier as the others.
+          if (S.getLangOpts().Metal)
+            for (const ParsedAttr &A :
+                 Chunk.Fun.MethodQualifiers->getAttributes())
+              if (LangAS Space = A.asMetalLangAS(); Space != LangAS::Default) {
+                RemovalLocs.push_back(A.getLoc());
+                Quals += Qualifiers::getAddrSpaceAsString(Space);
+              }
+        }
 
         if (!RemovalLocs.empty()) {
           llvm::sort(RemovalLocs,
@@ -5829,10 +5864,11 @@ static TypeSourceInfo *GetFullTypeForDeclarator(TypeProcessingState &state,
         }
       }
 
+      if (Quals.empty())
+        Quals = getFunctionQualifiersAsString(FnTy);
       S.Diag(Loc, diag::err_invalid_qualified_function_type)
-        << Kind << D.isFunctionDeclarator() << T
-        << getFunctionQualifiersAsString(FnTy)
-        << FixItHint::CreateRemoval(RemovalRange);
+          << Kind << D.isFunctionDeclarator() << T << Quals
+          << FixItHint::CreateRemoval(RemovalRange);
 
       // Strip the cv-qualifiers and ref-qualifiers from the type.
       FunctionProtoType::ExtProtoInfo EPI = FnTy->getExtProtoInfo();
@@ -5970,6 +6006,8 @@ TypeSourceInfo *Sema::GetTypeForDeclarator(Declarator &D) {
   // have a type.
 
   TypeProcessingState state(*this, D);
+  if (getLangOpts().Metal)
+    Metal().CheckDeclSpecifiers(D.getDeclSpec(), D.isFirstDeclarator());
 
   TypeSourceInfo *ReturnTypeInfo = nullptr;
   QualType T = GetDeclSpecTypeForDeclarator(state, ReturnTypeInfo);
@@ -6079,6 +6117,8 @@ static void transferARCOwnership(TypeProcessingState &state,
 
 TypeSourceInfo *Sema::GetTypeForDeclaratorCast(Declarator &D, QualType FromTy) {
   TypeProcessingState state(*this, D);
+  if (getLangOpts().Metal)
+    Metal().CheckDeclSpecifiers(D.getDeclSpec(), /*First=*/true);
 
   TypeSourceInfo *ReturnTypeInfo = nullptr;
   QualType declSpecTy = GetDeclSpecTypeForDeclarator(state, ReturnTypeInfo);
@@ -6946,6 +6986,9 @@ static void HandleAddressSpaceTypeAttribute(QualType &Type,
       ASIdx = Coherent;
 
     Type = S.Context.getAddrSpaceQualType(Type, ASIdx);
+    // The constant address space of Metal is read-only: its type is const.
+    if (ASIdx == LangAS::metal_constant)
+      Type.addConst();
   }
 }
 
@@ -9311,14 +9354,19 @@ static void processTypeAttrs(TypeProcessingState &state, QualType &type,
   LangAS Coherent = LangAS::Default;
   bool AddressSpaceWritten = false;
   for (const ParsedAttr &A : attrs) {
-    if (A.getKind() == ParsedAttr::AT_MetalCoherent) {
-      StringRef Scope = A.getArgAsIdent(0)->getIdentifierInfo()->getName();
-      Coherent = Scope == "system" ? LangAS::metal_system_coherent
-                                   : LangAS::metal_device_coherent;
-    } else {
+    if (A.getKind() != ParsedAttr::AT_MetalCoherent) {
       AddressSpaceWritten |= A.asMetalLangAS() != LangAS::Default ||
                              A.getKind() == ParsedAttr::AT_AddressSpace;
+      continue;
     }
+    IdentifierLoc *Scope = A.getArgAsIdent(0);
+    Coherent = Scope->getIdentifierInfo()->getName() == "system"
+                   ? LangAS::metal_system_coherent
+                   : LangAS::metal_device_coherent;
+    // A scope that is not one qualifies nothing.
+    if (!state.getSema().Metal().CheckCoherentScope(
+            Scope->getIdentifierInfo()->getName(), Scope->getLoc()))
+      Coherent = LangAS::Default;
   }
   for (ParsedAttr &attr : AttrsCopy) {
 
@@ -9428,10 +9476,13 @@ static void processTypeAttrs(TypeProcessingState &state, QualType &type,
       attr.setUsedAsTypeAttr();
       break;
     case ParsedAttr::AT_MetalCoherent:
-      // The type is made by the address space attribute, wherever the two
-      // are written. Without one beside it, coherence is of the device
-      // address space, as on the argument of a partial specialization.
-      if (!AddressSpaceWritten && Coherent != LangAS::Default)
+      // The type is made by the address space attribute, wherever the two are
+      // written. Alone it makes the device address space coherent on the
+      // argument of a template, as in `remove_coherent<coherent(device) T>`;
+      // beside a declaration it is refused, which is looked at once every
+      // attribute has been applied.
+      if (!AddressSpaceWritten && Coherent != LangAS::Default &&
+          state.getDeclarator().getContext() == DeclaratorContext::TemplateArg)
         type = state.getSema().Context.getAddrSpaceQualType(type, Coherent);
       attr.setUsedAsTypeAttr();
       break;
@@ -9715,6 +9766,12 @@ static void processTypeAttrs(TypeProcessingState &state, QualType &type,
           attr.getMacroExpansionLoc());
     }
   }
+
+  // The coherent qualifier of Metal stands beside the device address space in
+  // a declaration; where it stands alone is looked at once every attribute
+  // has been applied.
+  if (Coherent != LangAS::Default && TAL == TypeAttrLocation::TAL_DeclSpec)
+    state.getSema().Metal().CheckCoherent(state.getDeclarator());
 }
 
 void Sema::completeExprArrayBound(Expr *E) {

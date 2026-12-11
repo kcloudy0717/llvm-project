@@ -29,6 +29,7 @@
 #include "clang/Sema/Scope.h"
 #include "clang/Sema/SemaCodeCompletion.h"
 #include "clang/Sema/SemaHLSL.h"
+#include "clang/Sema/SemaMetal.h"
 #include "llvm/Support/TimeProfiler.h"
 #include <optional>
 
@@ -2325,7 +2326,7 @@ void Parser::ParseClassSpecifier(tok::TokenKind TagTokKind,
 
 void Parser::ParseBaseClause(Decl *ClassDecl) {
   assert(Tok.is(tok::colon) && "Not a base clause");
-  ConsumeToken();
+  SourceLocation ColonLoc = ConsumeToken();
 
   // Build up an array of parsed base specifiers.
   SmallVector<CXXBaseSpecifier *, 8> BaseInfo;
@@ -2347,6 +2348,10 @@ void Parser::ParseBaseClause(Decl *ClassDecl) {
     if (!TryConsumeToken(tok::comma))
       break;
   }
+
+  // Metal has no derived classes, outside the internals pragma.
+  if (getActions().getLangOpts().Metal && !BaseInfo.empty())
+    getActions().Metal().CheckBaseSpecifiers(ColonLoc);
 
   // Attach the base specifiers
   Actions.ActOnBaseSpecifiers(ClassDecl, BaseInfo);

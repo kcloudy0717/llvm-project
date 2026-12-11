@@ -2212,12 +2212,51 @@ struct PragmaSetPPStateHandler : PragmaHandler {
 
 /// RegisterBuiltinPragmas - Install the standard preprocessor pragmas:
 /// \#pragma GCC poison/system_header/dependency and \#pragma once.
+namespace {
+
+/// PragmaMetalHandler - "\#pragma METAL ..." is the compiler's own, and none
+/// of its forms is an unknown pragma. `internals : enable` and `internals :
+/// disable` turn the forms the headers of Metal are written in on and off:
+/// derived classes, lambda expressions before Metal 3.2, and the system scope
+/// of `coherent`.
+struct PragmaMetalHandler : public PragmaNamespace {
+  PragmaMetalHandler() : PragmaNamespace("METAL") {}
+
+  void HandlePragma(Preprocessor &PP, PragmaIntroducer Introducer,
+                    Token &METALTok) override {
+    Token Tok;
+    PP.LexUnexpandedToken(Tok);
+    if (!Tok.is(tok::identifier) ||
+        !Tok.getIdentifierInfo()->isStr("internals"))
+      return;
+    PP.Lex(Tok);
+    if (!Tok.is(tok::colon))
+      return;
+    PP.LexUnexpandedToken(Tok);
+    if (!Tok.is(tok::identifier))
+      return;
+    if (Tok.getIdentifierInfo()->isStr("enable"))
+      PP.setMetalInternals(true);
+    else if (Tok.getIdentifierInfo()->isStr("disable"))
+      PP.setMetalInternals(false);
+    else
+      return;
+    PP.CheckEndOfDirective("pragma METAL internals");
+  }
+};
+
+} // namespace
+
 void Preprocessor::RegisterBuiltinPragmas() {
   AddPragmaHandler(new PragmaOnceHandler());
   AddPragmaHandler(new PragmaMarkHandler());
   AddPragmaHandler(new PragmaPushMacroHandler());
   AddPragmaHandler(new PragmaPopMacroHandler());
   AddPragmaHandler(new PragmaMessageHandler(PPCallbacks::PMK_Message));
+
+  // #pragma METAL ...
+  if (LangOpts.Metal)
+    AddPragmaHandler(new PragmaMetalHandler());
 
   // #pragma GCC ...
   AddPragmaHandler("GCC", new PragmaPoisonHandler());

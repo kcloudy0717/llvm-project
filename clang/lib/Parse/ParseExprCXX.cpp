@@ -25,6 +25,7 @@
 #include "clang/Sema/ParsedTemplate.h"
 #include "clang/Sema/Scope.h"
 #include "clang/Sema/SemaCodeCompletion.h"
+#include "clang/Sema/SemaMetal.h"
 #include "llvm/Support/Compiler.h"
 #include "llvm/Support/ErrorHandling.h"
 #include <numeric>
@@ -1508,13 +1509,23 @@ ExprResult Parser::ParseLambdaExpressionAfterIntroducer(
   Actions.ActOnStartOfLambdaDefinition(Intro, D, DS);
 
   // Parse compound-statement.
-  if (!Tok.is(tok::l_brace)) {
+  StmtResult Stmt = StmtError();
+  const bool BodySkipped = getLangOpts().Metal &&
+                           !Actions.Metal().CheckLambda(Intro.Range.getBegin());
+  if (BodySkipped && Tok.is(tok::l_brace)) {
+    // A lambda expression that Metal does not have is refused, and its body
+    // is not looked at: the braces are skipped.
+    ConsumeBrace();
+    SkipUntil(tok::r_brace, StopBeforeMatch);
+    if (Tok.is(tok::r_brace))
+      ConsumeBrace();
+  } else if (!Tok.is(tok::l_brace)) {
     Diag(Tok, diag::err_expected_lambda_body);
     Actions.ActOnLambdaError(LambdaBeginLoc, getCurScope());
     return ExprError();
+  } else {
+    Stmt = ParseCompoundStatementBody();
   }
-
-  StmtResult Stmt(ParseCompoundStatementBody());
   BodyScope.Exit();
   TemplateParamScope.Exit();
   LambdaScope.Exit();

@@ -2831,7 +2831,11 @@ void Qualifiers::print(raw_ostream &OS, const PrintingPolicy& Policy,
     OS << "__unaligned";
     addSpace = true;
   }
-  auto ASStr = getAddrSpaceAsString(getAddressSpace());
+  // The thread address space of Metal is the one of every value that has no
+  // other, and is not named in a type.
+  auto ASStr = getAddressSpace() == LangAS::metal_thread
+                   ? std::string()
+                   : getAddrSpaceAsString(getAddressSpace());
   if (!ASStr.empty()) {
     if (addSpace)
       OS << ' ';

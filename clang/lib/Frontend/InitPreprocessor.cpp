@@ -539,6 +539,17 @@ static void InitializeStandardPredefinedMacros(const TargetInfo &TI,
       Builder.defineMacro("__METAL__", "1");
 
     defineMetalMacros(Builder, LangOpts);
+
+    // A 64-bit integer is a `long` in Metal, as `long long` is not of the
+    // language; the greatest integer is named with it all the same.
+    Builder.undefineMacro("__INT64_TYPE__");
+    Builder.defineMacro("__INT64_TYPE__", "long int");
+    Builder.undefineMacro("__UINT64_TYPE__");
+    Builder.defineMacro("__UINT64_TYPE__", "long unsigned int");
+    Builder.undefineMacro("__INTMAX_TYPE__");
+    Builder.defineMacro("__INTMAX_TYPE__", "long long int");
+    Builder.undefineMacro("__UINTMAX_TYPE__");
+    Builder.defineMacro("__UINTMAX_TYPE__", "long long unsigned int");
   }
 
   // C++ [cpp.predefined]p1:

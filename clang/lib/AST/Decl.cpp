@@ -3709,7 +3709,10 @@ bool FunctionDecl::isExternC() const {
 }
 
 bool FunctionDecl::isInExternCContext() const {
-  if (DeviceKernelAttr::isOpenCLSpelling(getAttr<DeviceKernelAttr>()))
+  // The kernel of an OpenCL C++ program has the linkage of C; the kernel
+  // function of Metal is a function of C++ like any other, and is overloaded.
+  if (DeviceKernelAttr::isOpenCLSpelling(getAttr<DeviceKernelAttr>()) &&
+      !getASTContext().getLangOpts().Metal)
     return true;
   return getLexicalDeclContext()->isExternCContext();
 }

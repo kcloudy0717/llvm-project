@@ -28,6 +28,7 @@
 #include "clang/Sema/SemaAMDGPU.h"
 #include "clang/Sema/SemaCUDA.h"
 #include "clang/Sema/SemaHLSL.h"
+#include "clang/Sema/SemaMetal.h"
 #include "clang/Sema/SemaObjC.h"
 #include "clang/Sema/SemaOpenMP.h"
 #include "clang/Sema/SemaSwift.h"
@@ -6608,6 +6609,12 @@ void Sema::BuildVariableInstantiation(
       !InstantiatingSpecFromTemplate)
     NewVar->setInstantiationOfStaticDataMember(OldVar,
                                                TSK_ImplicitInstantiation);
+
+  // Metal looks at a variable of a template in the template; one whose type
+  // there is of a template parameter is looked at here, where its type is
+  // known.
+  if (getLangOpts().Metal && OldVar->getType()->isDependentType())
+    Metal().CheckVariableDeclaration(NewVar);
 
   // If the pattern is an (in-class) explicit specialization, then the result
   // is also an explicit specialization.

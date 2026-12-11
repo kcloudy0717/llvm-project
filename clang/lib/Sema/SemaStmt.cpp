@@ -36,6 +36,7 @@
 #include "clang/Sema/SemaBPF.h"
 #include "clang/Sema/SemaCUDA.h"
 #include "clang/Sema/SemaHLSL.h"
+#include "clang/Sema/SemaMetal.h"
 #include "clang/Sema/SemaObjC.h"
 #include "clang/Sema/SemaOpenMP.h"
 #include "llvm/ADT/ArrayRef.h"
@@ -656,6 +657,10 @@ Sema::ActOnDefaultStmt(SourceLocation DefaultLoc, SourceLocation ColonLoc,
 StmtResult
 Sema::ActOnLabelStmt(SourceLocation IdentLoc, LabelDecl *TheDecl,
                      SourceLocation ColonLoc, Stmt *SubStmt) {
+  // Metal has no labeled statements, and names the one of a template there.
+  if (getLangOpts().Metal && !inTemplateInstantiation())
+    Diag(ColonLoc, diag::err_metal_unsupported_plural) << "labeled statements";
+
   // If the label was multiply defined, reject it now.
   if (TheDecl->getStmt()) {
     Diag(IdentLoc, diag::err_redefinition_of_label) << TheDecl->getDeclName();
@@ -3393,6 +3398,10 @@ StmtResult Sema::FinishCXXForRangeStmt(Stmt *S, Stmt *B) {
 StmtResult Sema::ActOnGotoStmt(SourceLocation GotoLoc,
                                SourceLocation LabelLoc,
                                LabelDecl *TheDecl) {
+  // Metal has no `goto`, and names the one of a template there.
+  if (getLangOpts().Metal && !inTemplateInstantiation())
+    Diag(GotoLoc, diag::err_metal_unsupported) << "'goto'";
+
   setFunctionHasBranchIntoScope();
 
   // If this goto is in a compute construct scope, we need to make sure we check
@@ -4548,6 +4557,10 @@ StmtResult Sema::ActOnCXXTryBlock(SourceLocation TryLoc, Stmt *TryBlock,
                                   ArrayRef<Stmt *> Handlers) {
   DiagnoseExceptionUse(TryLoc, /* IsTry= */ true);
 
+  // Metal has no `try`, and names the one of a template there.
+  if (getLangOpts().Metal && !inTemplateInstantiation())
+    Diag(TryLoc, diag::err_metal_unsupported) << "'try'";
+
   sema::FunctionScopeInfo *FSI = getCurFunction();
 
   // C++ try is incompatible with SEH __try.
@@ -4636,6 +4649,10 @@ StmtResult Sema::ActOnCXXTryBlock(SourceLocation TryLoc, Stmt *TryBlock,
 }
 
 void Sema::DiagnoseExceptionUse(SourceLocation Loc, bool IsTry) {
+  // Metal names `try` and `throw` where each is met, and once.
+  if (getLangOpts().Metal)
+    return;
+
   const llvm::Triple &T = Context.getTargetInfo().getTriple();
   const bool IsOpenMPGPUTarget =
       getLangOpts().OpenMPIsTargetDevice && T.isGPU();

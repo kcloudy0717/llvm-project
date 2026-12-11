@@ -42,6 +42,7 @@
 #include "clang/Sema/SemaCUDA.h"
 #include "clang/Sema/SemaHLSL.h"
 #include "clang/Sema/SemaLambda.h"
+#include "clang/Sema/SemaMetal.h"
 #include "clang/Sema/SemaObjC.h"
 #include "clang/Sema/SemaPPC.h"
 #include "clang/Sema/Template.h"
@@ -661,6 +662,12 @@ Sema::ActOnCXXTypeid(SourceLocation OpLoc, SourceLocation LParenLoc,
                      << "typeid");
   }
 
+  // Metal has no `typeid` either. It is named at the parenthesis of its
+  // operand.
+  if (getLangOpts().Metal)
+    return ExprError(Diag(LParenLoc, diag::err_metal_unsupported)
+                     << "'typeid'");
+
   // Find the std::type_info type.
   if (!getStdNamespace()) {
     return ExprError(Diag(OpLoc, diag::err_need_header_before_typeid)
@@ -872,6 +879,12 @@ Sema::ActOnCXXThrow(Scope *S, SourceLocation OpLoc, Expr *Ex) {
 ExprResult Sema::BuildCXXThrow(SourceLocation OpLoc, Expr *Ex,
                                bool IsThrownVarInScope) {
   DiagnoseExceptionUse(OpLoc, /* IsTry= */ false);
+
+  // Metal has no `throw`. The throw of a template is named in the template,
+  // and what is thrown is named where it starts.
+  if (getLangOpts().Metal && !inTemplateInstantiation())
+    Diag(Ex ? Ex->getBeginLoc() : OpLoc, diag::err_metal_unsupported)
+        << "'throw'";
 
   // Exceptions that escape a compute construct are ill-formed.
   if (getLangOpts().OpenACC && getCurScope() &&
@@ -2039,6 +2052,15 @@ Sema::ActOnCXXNew(SourceLocation StartLoc, bool UseGlobal,
                   SourceLocation PlacementLParen, MultiExprArg PlacementArgs,
                   SourceLocation PlacementRParen, SourceRange TypeIdParens,
                   Declarator &D, Expr *Initializer) {
+  // Metal has the placement form of `new` from Metal 4.1 on, and no other.
+  // One that is not of the language is refused where the type begins, or where
+  // the placement arguments do, and nothing more of it is looked at.
+  if (getLangOpts().Metal &&
+      !Metal().CheckNew(PlacementArgs.empty() ? D.getBeginLoc()
+                                              : PlacementLParen,
+                        !PlacementArgs.empty()))
+    return ExprError();
+
   std::optional<Expr *> ArraySize;
   // If the specified type is an array, unwrap it and save the expression.
   if (D.getNumTypeObjects() > 0 &&
@@ -2702,8 +2724,11 @@ bool Sema::CheckAllocatedType(QualType AllocType, SourceLocation Loc,
   else if (AllocType->isVariablyModifiedType())
     return Diag(Loc, diag::err_variably_modified_new_type)
              << AllocType;
+  // Metal looks at a `new` where it is written (`SemaMetal::CheckNew`): the
+  // type of its placement form is in an address space, and no other is of the
+  // language.
   else if (AllocType.getAddressSpace() != LangAS::Default &&
-           !getLangOpts().OpenCLCPlusPlus)
+           !getLangOpts().OpenCLCPlusPlus && !getLangOpts().Metal)
     return Diag(Loc, diag::err_address_space_qualified_new)
            << AllocType.getUnqualifiedType()
            << Qualifiers::getAddrSpaceAsString(AllocType.getAddressSpace());
@@ -4119,6 +4144,12 @@ void Sema::AnalyzeDeleteExprMismatch(FieldDecl *Field, SourceLocation DeleteLoc,
 ExprResult
 Sema::ActOnCXXDelete(SourceLocation StartLoc, bool UseGlobal,
                      bool ArrayForm, Expr *ExE) {
+  // No `delete` is of Metal: the placement form of `new` has none, and an
+  // object made by it is destroyed by calling its destructor.
+  if (getLangOpts().Metal)
+    return ExprError(Diag(ExE->getBeginLoc(), diag::err_metal_unsupported)
+                     << "'delete'");
+
   // C++ [expr.delete]p1:
   //   The operand shall have a pointer type, or a class type having a single
   //   non-explicit conversion function to a pointer type. The result has type

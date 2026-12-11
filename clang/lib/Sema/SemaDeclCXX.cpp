@@ -17336,9 +17336,11 @@ static inline bool CheckOperatorNewDeleteTypes(
     CanQualType ExpectedResultType, CanQualType ExpectedSizeOrAddressParamType,
     unsigned DependentParamTypeDiag, unsigned InvalidParamTypeDiag) {
   auto NormalizeType = [&SemaRef](QualType T) {
-    if (SemaRef.getLangOpts().OpenCLCPlusPlus) {
-      // The operator is valid on any address space for OpenCL.
-      // Drop address space from actual and expected result types.
+    // The operator is valid on any address space for OpenCL, and for Metal,
+    // whose standard library declares the placement form of `operator new` for
+    // a type in each of its address spaces (Metal 4.1).
+    // Drop address space from actual and expected result types.
+    if (SemaRef.getLangOpts().OpenCLCPlusPlus || SemaRef.getLangOpts().Metal) {
       if (const auto PtrTy = T->template getAs<PointerType>())
         T = RemoveAddressSpaceFromPtr(SemaRef, PtrTy);
     }

@@ -307,6 +307,10 @@ class Preprocessor {
   /// True if pragmas are enabled.
   bool PragmasEnabled : 1;
 
+  /// True while `#pragma METAL internals : enable` is in effect: the headers
+  /// of Metal write forms of the language that a program may not.
+  bool MetalInternals : 1;
+
   /// True if the current build action is a preprocessing action.
   bool PreprocessedOutput : 1;
 
@@ -1344,6 +1348,9 @@ public:
 
   void setPragmasEnabled(bool Enabled) { PragmasEnabled = Enabled; }
   bool getPragmasEnabled() const { return PragmasEnabled; }
+
+  void setMetalInternals(bool Enabled) { MetalInternals = Enabled; }
+  bool getMetalInternals() const { return MetalInternals; }
 
   void SetSuppressIncludeNotFoundError(bool Suppress) {
     SuppressIncludeNotFoundError = Suppress;

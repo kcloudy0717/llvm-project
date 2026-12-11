@@ -27,6 +27,7 @@
 #include "clang/Sema/SemaBPF.h"
 #include "clang/Sema/SemaCUDA.h"
 #include "clang/Sema/SemaHLSL.h"
+#include "clang/Sema/SemaMetal.h"
 #include "clang/Sema/SemaObjC.h"
 #include "clang/Sema/SemaRISCV.h"
 #include "llvm/ADT/SmallVector.h"
@@ -321,6 +322,12 @@ Sema::ActOnCXXNamedCast(SourceLocation OpLoc, tok::TokenKind Kind,
                         SourceLocation RParenLoc) {
 
   assert(!D.isInvalidType());
+
+  // Metal has no `dynamic_cast`.
+  if (getLangOpts().Metal && Kind == tok::kw_dynamic_cast) {
+    Diag(LAngleBracketLoc, diag::err_metal_unsupported) << "'dynamic_cast'";
+    return ExprError();
+  }
 
   TypeSourceInfo *TInfo = GetTypeForDeclaratorCast(D, E->getType());
   if (D.isInvalidType())

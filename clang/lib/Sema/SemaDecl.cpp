@@ -11208,7 +11208,7 @@ Sema::ActOnFunctionDeclarator(Scope *S, Declarator &D, DeclContext *DC,
     // Metal looks at the function once it is merged with the declaration
     // before it.
     if (getLangOpts().Metal)
-      Metal().CheckFunctionDeclarator(NewFD);
+      Metal().CheckFunctionDeclarator(NewFD, D.isFunctionDefinition());
 
     NamedDecl *PrincipalDecl = (FunctionTemplate
                                 ? cast<NamedDecl>(FunctionTemplate)

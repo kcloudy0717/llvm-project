@@ -103,13 +103,15 @@ public:
   bool CheckFunctionName(const Declarator &D, FunctionDecl *FD);
 
   /// The function \p FD once the declaration before it is merged with it. A
-  /// kernel function returns nothing and is neither `static` nor a member
-  /// function; a vertex function returns a position; a fragment function
-  /// returns no pointer. A function of the three kinds takes only inputs that
-  /// an attribute names, the one input of a fragment function that none names
-  /// being its color attachment. A declaration that was refused already is not
-  /// looked at for its return type; its inputs it is.
-  void CheckFunctionDeclarator(FunctionDecl *FD);
+  /// function of the three kinds is no member function, is not `static` and is
+  /// not declared in an anonymous namespace: it is found by its name. A kernel
+  /// function returns nothing; a vertex function returns a position; a
+  /// fragment function returns no pointer. Where \p IsDefinition, it takes only
+  /// inputs that an attribute names, the one input of a fragment function that
+  /// none names being its color attachment; a declaration says nothing of the
+  /// inputs. A declaration that was refused already is not looked at for its
+  /// return type.
+  void CheckFunctionDeclarator(FunctionDecl *FD, bool IsDefinition);
 
   /// The function \p New redeclares \p Old: each has the qualifier of function
   /// kind that the other has. Whether it is a declaration of that function.

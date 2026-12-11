@@ -14751,14 +14751,19 @@ def err_metal_function_return_type
 def err_metal_function_named_main
     : Error<"%select{kernel|vertex|fragment|non-qualified}0 function cannot be "
             "called 'main'">;
-def err_metal_kernel_static_storage
-    : Error<"kernel function cannot have static storage class">;
+def err_metal_function_static_storage
+    : Error<"%select{kernel|vertex|fragment}0 function cannot have static "
+            "storage class">;
 def err_metal_call_of_function
     : Error<"call to %select{kernel|vertex|fragment}0 function %1">;
 def err_metal_return_value_address_space
     : Error<"return value cannot be qualified with address space">;
-def err_metal_kernel_member_function
-    : Error<"kernel function cannot be a member function">;
+def err_metal_function_member
+    : Error<"%select{kernel|vertex|fragment}0 function cannot be a member "
+            "function">;
+def err_metal_function_anonymous_namespace
+    : Error<"%select{kernel|vertex|fragment}0 function cannot be declared in "
+            "anonymous namespace">;
 def err_metal_redeclaration_qualified
     : Error<"function %0 is %select{%2 |not }1qualified but previous declaration "
             "is %select{%4 |not }3qualified">;

@@ -946,22 +946,30 @@ bool SemaMetal::CheckFunctionName(const Declarator &D, FunctionDecl *FD) {
   return true;
 }
 
-void SemaMetal::CheckFunctionDeclarator(FunctionDecl *FD) {
+void SemaMetal::CheckFunctionDeclarator(FunctionDecl *FD, bool IsDefinition) {
   std::optional<unsigned> Kind = kindOfFunction(FD);
   if (!Kind)
     return;
-  const auto *Method = dyn_cast<CXXMethodDecl>(FD);
-  const bool IsMember = Method && !Method->isStatic();
-  if (*Kind == 0) {
-    if (FD->getStorageClass() == StorageClass::SC_Static)
-      Diag(FD->getLocation(), diag::err_metal_kernel_static_storage);
-    if (IsMember)
-      Diag(FD->getLocation(), diag::err_metal_kernel_member_function);
-  }
+  // A function of the three kinds is found by its name. It is no member
+  // function, `static` or not; a function of no class is not `static`; and one
+  // that is `static` is not refused for its namespace as well.
+  if (isa<CXXMethodDecl>(FD))
+    Diag(FD->getLocation(), diag::err_metal_function_member) << *Kind;
+  else if (FD->getStorageClass() == StorageClass::SC_Static)
+    Diag(FD->getLocation(), diag::err_metal_function_static_storage) << *Kind;
+  else
+    for (const DeclContext *Context = FD->getDeclContext(); Context;
+         Context = Context->getParent())
+      if (const auto *Space = dyn_cast<NamespaceDecl>(Context);
+          Space && Space->isAnonymousNamespace()) {
+        Diag(FD->getLocation(), diag::err_metal_function_anonymous_namespace)
+            << *Kind;
+        break;
+      }
 
   // A function whose declaration was refused, by its name, by its return value
   // or by the declaration before it, is not looked at for its return type; its
-  // inputs it is.
+  // inputs it is, where it is defined.
   QualType Return = FD->getReturnType();
   if (!FD->isInvalidDecl() && !Return->isDependentType() &&
       ((*Kind == 0 && !Return->isVoidType()) ||
@@ -975,7 +983,10 @@ void SemaMetal::CheckFunctionDeclarator(FunctionDecl *FD) {
 
   // An input of a qualified function that is neither a pointer nor a
   // reference is named by an attribute. One in another address space than
-  // `thread` is refused as a parameter already.
+  // `thread` is refused as a parameter already. The inputs are looked at where
+  // the function is defined: a declaration says nothing of them.
+  if (!IsDefinition)
+    return;
   SmallVector<const ParmVarDecl *, 4> Unnamed;
   bool ColorNamed = false;
   for (const ParmVarDecl *P : FD->parameters()) {

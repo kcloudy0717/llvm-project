@@ -657,7 +657,11 @@ void TypePrinter::printDependentSizedExtVectorAfter(
   if (Policy.UseHLSLTypes)
     return;
 
-  OS << " __attribute__((ext_vector_type(";
+  OS << " __attribute__((";
+  if (T->isPacked())
+    OS << "__packed_vector_type__(";
+  else
+    OS << "ext_vector_type(";
   if (T->getSizeExpr())
     T->getSizeExpr()->printPretty(OS, nullptr, Policy);
   OS << ")))";
@@ -843,7 +847,11 @@ void TypePrinter::printExtVectorAfter(const ExtVectorType *T, raw_ostream &OS) {
     return;
 
   printAfter(T->getElementType(), OS);
-  OS << " __attribute__((ext_vector_type(";
+  OS << " __attribute__((";
+  if (T->isPacked())
+    OS << "__packed_vector_type__(";
+  else
+    OS << "ext_vector_type(";
   OS << T->getNumElements();
   OS << ")))";
 }
@@ -1891,21 +1899,6 @@ void TypePrinter::printAttributedBefore(const AttributedType *T,
     spaceBeforePlaceHolder(OS);
   }
 
-  // The coherent qualifier of Metal is printed after the address space of the
-  // type it qualifies and before the type: `device coherent(device) int`.
-  if (T->getAttrKind() == attr::MetalCoherent) {
-    T->getModifiedType().getQualifiers().print(
-        OS, Policy, /*appendSpaceIfNonEmpty=*/true);
-    OS << "coherent(";
-    if (auto *Coherent = dyn_cast_or_null<MetalCoherentAttr>(T->getAttr()))
-      OS << Coherent->getScope()->getName();
-    else
-      OS << "device";
-    OS << ") ";
-    printBefore(T->getModifiedType().getUnqualifiedType(), OS);
-    return;
-  }
-
   if (T->getAttrKind() == attr::AddressSpace)
     printBefore(T->getEquivalentType(), OS);
   else
@@ -1955,10 +1948,6 @@ void TypePrinter::printAttributedAfter(const AttributedType *T,
   SaveAndRestore MaybeSuppressCC(InsideCCAttribute, T->isCallingConv());
 
   printAfter(T->getModifiedType(), OS);
-
-  // The coherent qualifier of Metal is printed before the type.
-  if (T->getAttrKind() == attr::MetalCoherent)
-    return;
 
   // Some attributes are printed as qualifiers before the type, so we have
   // nothing left to do.
@@ -2797,6 +2786,10 @@ std::string Qualifiers::getAddrSpaceAsString(LangAS AS) {
     return "hlsl_push_constant";
   case LangAS::metal_device:
     return "device";
+  case LangAS::metal_device_coherent:
+    return "device coherent(device)";
+  case LangAS::metal_system_coherent:
+    return "device coherent(system)";
   case LangAS::metal_constant:
     return "constant";
   case LangAS::metal_thread:
@@ -2809,6 +2802,8 @@ std::string Qualifiers::getAddrSpaceAsString(LangAS AS) {
     return "ray_data";
   case LangAS::metal_object_data:
     return "object_data";
+  case LangAS::metal_generic:
+    return "__metal_generic";
   case LangAS::wasm_funcref:
     return "__funcref";
   case LangAS::amdgpu_barrier:

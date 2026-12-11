@@ -657,6 +657,20 @@ void clang::EmitClangBuiltins(const RecordKeeper &Records, raw_ostream &OS) {
 #endif // GET_BUILTIN_STR_TABLE
 )c++";
 
+  // The builtins of Metal and the rule that gives a call its type.
+  OS << R"c++(
+#ifdef GET_METAL_TYPE_RULES
+)c++";
+  for (const auto &B : UnprefixedBuiltins)
+    if (B.BuiltinRecord->isSubClassOf("MetalBuiltin"))
+      OS << "METAL_BUILTIN(BI" << B.Name << ", "
+         << B.BuiltinRecord->getValueAsString("Rule") << ", "
+         << B.BuiltinRecord->getValueAsInt("MinArgs") << ", "
+         << B.BuiltinRecord->getValueAsInt("MaxArgs") << ")\n";
+  OS << R"c++(
+#endif // GET_METAL_TYPE_RULES
+)c++";
+
   // Emit a direct set of `Builtin::Info` initializers, first for the unprefixed
   // builtins and then for the prefixed builtins.
   OS << R"c++(

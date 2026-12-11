@@ -70,6 +70,7 @@
 #include "clang/Sema/SemaHexagon.h"
 #include "clang/Sema/SemaLoongArch.h"
 #include "clang/Sema/SemaMIPS.h"
+#include "clang/Sema/SemaMetal.h"
 #include "clang/Sema/SemaNVPTX.h"
 #include "clang/Sema/SemaObjC.h"
 #include "clang/Sema/SemaOpenCL.h"
@@ -3282,6 +3283,10 @@ ExprResult
 Sema::CheckBuiltinFunctionCall(FunctionDecl *FDecl, unsigned BuiltinID,
                                CallExpr *TheCall) {
   ExprResult TheCallResult(TheCall);
+
+  // A builtin of Metal has the type its rule gives its call.
+  if (getLangOpts().Metal && Metal().isBuiltin(BuiltinID))
+    return Metal().CheckBuiltinCall(BuiltinID, TheCall);
 
   // Find out if any arguments are required to be integer constant expressions.
   unsigned ICEArguments = 0;

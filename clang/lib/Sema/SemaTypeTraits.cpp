@@ -28,6 +28,7 @@
 #include "clang/Sema/Overload.h"
 #include "clang/Sema/Sema.h"
 #include "clang/Sema/SemaHLSL.h"
+#include "clang/Sema/SemaMetal.h"
 #include "llvm/ADT/STLExtras.h"
 
 using namespace clang;
@@ -472,6 +473,20 @@ static bool CheckUnaryTypeTraitTypeCompleteness(Sema &S, TypeTrait UTT,
   case UTT_IsNothrowDestructible:
   case UTT_IsTriviallyDestructible:
   case UTT_IsIntangibleType:
+  case UTT_IsMetalBuffer:
+  case UTT_IsMetalBufferPointee:
+  case UTT_IsMetalColorTextureChannel:
+  case UTT_IsMetalDepthTextureChannel:
+  case UTT_IsMetalSimdgroupMatrixElement:
+  case UTT_IsMetalVertexValueUnderlyingType:
+  case UTT_IsMetalExplicitLayoutImageblockStruct:
+  case UTT_IsMetalImplicitLayoutImageblockStruct:
+  case UTT_IsMetalExplicitLayoutImageblockSliceStorage:
+  case UTT_IsMetalImplicitLayoutImageblockSliceStorage:
+  case UTT_IsMetalIntersectionTag:
+  case UTT_IsMetalMeshVertex:
+  case UTT_IsMetalMeshPrimitive:
+  case UTT_IsMetalPatchControlPointStruct:
     if (ArgTy->isIncompleteArrayType() || ArgTy->isVoidType())
       return true;
 
@@ -1151,6 +1166,24 @@ static bool EvaluateUnaryTypeTrait(Sema &Self, TypeTrait UTT,
       return true;
     return false;
   }
+  case UTT_IsMetalBuffer:
+  case UTT_IsMetalBufferPointee:
+  case UTT_IsMetalColorTextureChannel:
+  case UTT_IsMetalDepthTextureChannel:
+  case UTT_IsMetalSimdgroupMatrixElement:
+  case UTT_IsMetalVertexValueUnderlyingType:
+  case UTT_IsMetalExplicitLayoutImageblockStruct:
+  case UTT_IsMetalImplicitLayoutImageblockStruct:
+  case UTT_IsMetalExplicitLayoutImageblockSliceStorage:
+  case UTT_IsMetalImplicitLayoutImageblockSliceStorage:
+  case UTT_IsMetalIntersectionTag:
+  case UTT_IsMetalMeshVertex:
+  case UTT_IsMetalMeshPrimitive:
+  case UTT_IsMetalPatchControlPointStruct:
+    assert(Self.getLangOpts().Metal &&
+           "the type traits of Metal are Metal-only");
+    return Self.Metal().EvaluateTypeTrait(UTT, T);
+
   case UTT_IsIntangibleType:
     assert(Self.getLangOpts().HLSL && "intangible types are HLSL-only feature");
     if (!T->isVoidType() && !T->isIncompleteArrayType())
@@ -1849,6 +1882,11 @@ static bool EvaluateBinaryTypeTrait(Sema &Self, TypeTrait BTT,
                TSTToBeDeduced->getTemplateName().getAsTemplateDecl(), RhsT,
                Info) == TemplateDeductionResult::Success;
   }
+  case BTT_IsMetalColorTextureImageblockSliceStorageValid:
+    assert(Self.getLangOpts().Metal &&
+           "the type traits of Metal are Metal-only");
+    return Self.Metal().EvaluateTypeTrait(BTT, {LhsT, RhsT});
+
   case BTT_IsScalarizedLayoutCompatible: {
     if (!LhsT->isVoidType() && !LhsT->isIncompleteArrayType() &&
         Self.RequireCompleteType(Lhs->getTypeLoc().getBeginLoc(), LhsT,

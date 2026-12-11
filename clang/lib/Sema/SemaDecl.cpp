@@ -9090,9 +9090,16 @@ void Sema::CheckVariableDeclarationType(VarDecl *NewVD) {
   // Emit an error if an address space was applied to decl with local storage.
   // This includes arrays of objects with address space qualifiers, but not
   // automatic variables that point to other address spaces.
-  // ISO/IEC TR 18037 S5.1.2
-  if (!getLangOpts().OpenCL && NewVD->hasLocalStorage() &&
-      T.getAddressSpace() != LangAS::Default) {
+  // ISO/IEC TR 18037 S5.1.2. A variable of Metal in a function may sit in the
+  // thread or the threadgroup address space, in an imageblock of a threadgroup
+  // too, and in no other.
+  const LangAS LocalSpace = T.getAddressSpace();
+  const bool MetalLocal = getLangOpts().Metal &&
+                          (LocalSpace == LangAS::metal_thread ||
+                           LocalSpace == LangAS::metal_threadgroup ||
+                           LocalSpace == LangAS::metal_threadgroup_imageblock);
+  if (!getLangOpts().OpenCL && !MetalLocal && NewVD->hasLocalStorage() &&
+      LocalSpace != LangAS::Default) {
     Diag(NewVD->getLocation(), diag::err_as_qualified_auto_decl) << 0;
     NewVD->setInvalidDecl();
     return;

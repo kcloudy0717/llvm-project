@@ -67,6 +67,7 @@ add_clang_library(clangSema
   SemaLookup.cpp
   SemaLoongArch.cpp
   SemaM68k.cpp
+  SemaMetal.cpp
   SemaMIPS.cpp
   SemaMSP430.cpp
   SemaModule.cpp
@@ -122,3 +123,6 @@ add_clang_library(clangSema
   clangLex
   clangSupport
   )
+
+# SemaMetal.cpp reads the table of the builtins, Builtins.inc.
+add_dependencies(clangSema ClangBuiltins)

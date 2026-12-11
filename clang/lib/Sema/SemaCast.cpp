@@ -2489,6 +2489,34 @@ static TryCastResult TryReinterpretCast(Sema &Self, ExprResult &SrcExpr,
       }
     }
 
+    // Metal: two extended vectors of the same length cast into each other
+    // element by element, a vector of bool into one of float, a packed
+    // vector into the padded one.
+    if (Self.LangOpts.Metal) {
+      const auto *SrcVec = SrcType->getAs<ExtVectorType>();
+      const auto *DestVec = DestType->getAs<ExtVectorType>();
+      if (SrcVec && DestVec &&
+          SrcVec->getNumElements() == DestVec->getNumElements() &&
+          SrcVec->getElementType()->isArithmeticType() &&
+          DestVec->getElementType()->isArithmeticType()) {
+        QualType From = SrcVec->getElementType();
+        QualType To = DestVec->getElementType();
+        // The elements cast as the scalars they are.
+        Kind = Self.Context.hasSameUnqualifiedType(From, To) ? CK_BitCast
+               : To->isBooleanType()
+                   ? (From->isRealFloatingType() ? CK_FloatingToBoolean
+                                                 : CK_IntegralToBoolean)
+               : To->isRealFloatingType()
+                   ? (From->isRealFloatingType() ? CK_FloatingCast
+                                                 : CK_IntegralToFloating)
+               : From->isBooleanType() && To->isSignedIntegerType()
+                   ? CK_BooleanToSignedIntegral
+                   : (From->isRealFloatingType() ? CK_FloatingToIntegral
+                                                 : CK_IntegralCast);
+        return TC_Success;
+      }
+    }
+
     // Otherwise, pick a reasonable diagnostic.
     if (!destIsVector)
       msg = diag::err_bad_cxx_cast_vector_to_scalar_different_size;

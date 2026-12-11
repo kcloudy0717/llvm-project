@@ -2517,7 +2517,7 @@ QualType Sema::BuildVectorType(QualType CurType, Expr *SizeExpr,
 }
 
 QualType Sema::BuildExtVectorType(QualType T, Expr *SizeExpr,
-                                  SourceLocation AttrLoc) {
+                                  SourceLocation AttrLoc, VectorKind VecKind) {
   // Unlike gcc's vector_size attribute, we do not allow vectors to be defined
   // in conjunction with complex types (pointers, arrays, functions, etc.).
   //
@@ -2544,8 +2544,9 @@ QualType Sema::BuildExtVectorType(QualType T, Expr *SizeExpr,
         SizeExpr->getIntegerConstantExpr(Context);
     if (!VecSize) {
       Diag(AttrLoc, diag::err_attribute_argument_type)
-          << "ext_vector_type" << AANT_ArgumentIntegerConstant
-          << SizeExpr->getSourceRange();
+          << (VecKind == VectorKind::MetalPacked ? "packed_vector_type"
+                                                 : "ext_vector_type")
+          << AANT_ArgumentIntegerConstant << SizeExpr->getSourceRange();
       return QualType();
     }
 
@@ -2576,10 +2577,11 @@ QualType Sema::BuildExtVectorType(QualType T, Expr *SizeExpr,
       return QualType();
     }
 
-    return Context.getExtVectorType(T, VectorSize);
+    return Context.getExtVectorType(T, VectorSize, VecKind);
   }
 
-  return Context.getDependentSizedExtVectorType(T, SizeExpr, AttrLoc);
+  return Context.getDependentSizedExtVectorType(
+      T, SizeExpr, AttrLoc, VecKind == VectorKind::MetalPacked);
 }
 
 QualType Sema::BuildMatrixType(QualType ElementTy, Expr *NumRows, Expr *NumCols,
@@ -5602,8 +5604,16 @@ static TypeSourceInfo *GetFullTypeForDeclarator(TypeProcessingState &state,
         // Qualifiers::isTargetAddressSpaceSupersetOf).
         if (state.getSema().getLangOpts().Metal && IsClassMember()) {
           LangAS ASIdx = LangAS::Default;
+          LangAS Coherent = LangAS::Default;
           if (FTI.MethodQualifiers)
             for (ParsedAttr &attr : FTI.MethodQualifiers->getAttributes()) {
+              if (attr.getKind() == ParsedAttr::AT_MetalCoherent) {
+                StringRef Scope =
+                    attr.getArgAsIdent(0)->getIdentifierInfo()->getName();
+                Coherent = Scope == "system" ? LangAS::metal_system_coherent
+                                             : LangAS::metal_device_coherent;
+                continue;
+              }
               LangAS ASIdxNew = attr.asMetalLangAS();
               if (ASIdxNew == LangAS::Default)
                 continue;
@@ -5613,6 +5623,9 @@ static TypeSourceInfo *GetFullTypeForDeclarator(TypeProcessingState &state,
               else
                 ASIdx = ASIdxNew;
             }
+          // The coherent qualifier makes the device address space another one.
+          if (Coherent != LangAS::Default && ASIdx == LangAS::metal_device)
+            ASIdx = Coherent;
           if (ASIdx != LangAS::Default)
             EPI.TypeQuals.addAddressSpace(ASIdx);
         }
@@ -6849,7 +6862,8 @@ static void HandleBTFTypeTagAttribute(QualType &Type, const ParsedAttr &Attr,
 /// space for the type.
 static void HandleAddressSpaceTypeAttribute(QualType &Type,
                                             const ParsedAttr &Attr,
-                                            TypeProcessingState &State) {
+                                            TypeProcessingState &State,
+                                            LangAS Coherent = LangAS::Default) {
   Sema &S = State.getSema();
 
   // ISO/IEC TR 18037 S5.3 (amending C99 6.7.3): "A function type shall not be
@@ -6927,30 +6941,12 @@ static void HandleAddressSpaceTypeAttribute(QualType &Type,
     }
 
     // The coherent qualifier of Metal is written before an address space as
-    // well as after it, and the two make one type: the address space always
-    // qualifies the type inside the coherent, `device coherent(device) float`.
-    if (const auto *Coherent =
-            dyn_cast_if_present<AttributedType>(Type.getTypePtr());
-        Coherent && Coherent->getAttrKind() == attr::MetalCoherent) {
-      QualType Qualified =
-          S.Context.getAddrSpaceQualType(Coherent->getModifiedType(), ASIdx);
-      Type = State.getAttributedType(Coherent->getAttr()->clone(S.Context),
-                                     Qualified, Qualified);
-    } else {
-      Type = S.Context.getAddrSpaceQualType(Type, ASIdx);
-    }
-  }
-}
+    // well as after it: the device address space with it is another one.
+    if (ASIdx == LangAS::metal_device && Coherent != LangAS::Default)
+      ASIdx = Coherent;
 
-/// Make the coherent qualifier of Metal: sugar around the type that leaves
-/// the canonical type as it is. The scope of the coherence is the argument
-/// of the qualifier, which the parser makes the device without one.
-static QualType handleMetalCoherentAttr(QualType Type, const ParsedAttr &Attr,
-                                        TypeProcessingState &State) {
-  Sema &S = State.getSema();
-  auto *Coherent = ::new (S.Context) MetalCoherentAttr(
-      S.Context, Attr, Attr.getArgAsIdent(0)->getIdentifierInfo());
-  return State.getAttributedType(Coherent, Type, Type);
+    Type = S.Context.getAddrSpaceQualType(Type, ASIdx);
+  }
 }
 
 static void HandleOverflowBehaviorAttr(QualType &Type, const ParsedAttr &Attr,
@@ -8760,9 +8756,10 @@ static void HandleVectorSizeAttr(QualType &CurType, const ParsedAttr &Attr,
 /// Process the OpenCL-like ext_vector_type attribute when it occurs on
 /// a type.
 static void HandleExtVectorTypeAttr(QualType &CurType, const ParsedAttr &Attr,
-                                    Sema &S) {
+                                    Sema &S,
+                                    VectorKind VecKind = VectorKind::Generic) {
   Expr *SizeExpr = Attr.getArgAsExpr(0);
-  QualType T = S.BuildExtVectorType(CurType, SizeExpr, Attr.getLoc());
+  QualType T = S.BuildExtVectorType(CurType, SizeExpr, Attr.getLoc(), VecKind);
   if (!T.isNull())
     CurType = T;
 }
@@ -9308,6 +9305,21 @@ static void processTypeAttrs(TypeProcessingState &state, QualType &type,
   // sure we visit every element once. Copy the attributes list, and iterate
   // over that.
   ParsedAttributesView AttrsCopy{attrs};
+  // The coherent qualifier of Metal is written on either side of the
+  // address space it goes with, so it is read before either is made. Its
+  // argument is the scope of the coherence: the device, or the system.
+  LangAS Coherent = LangAS::Default;
+  bool AddressSpaceWritten = false;
+  for (const ParsedAttr &A : attrs) {
+    if (A.getKind() == ParsedAttr::AT_MetalCoherent) {
+      StringRef Scope = A.getArgAsIdent(0)->getIdentifierInfo()->getName();
+      Coherent = Scope == "system" ? LangAS::metal_system_coherent
+                                   : LangAS::metal_device_coherent;
+    } else {
+      AddressSpaceWritten |= A.asMetalLangAS() != LangAS::Default ||
+                             A.getKind() == ParsedAttr::AT_AddressSpace;
+    }
+  }
   for (ParsedAttr &attr : AttrsCopy) {
 
     // Skip attributes that were marked to be invalid.
@@ -9356,7 +9368,11 @@ static void processTypeAttrs(TypeProcessingState &state, QualType &type,
       // A [[]] attribute on a declarator chunk must appertain to a type.
       if ((attr.isStandardAttributeSyntax() ||
            attr.isRegularKeywordAttribute()) &&
-          TAL == TAL_DeclChunk) {
+          TAL == TAL_DeclChunk &&
+          // A name of Metal is taken where a type attribute goes too, as on
+          // the function pointer type of an alias.
+          !(state.getSema().getLangOpts().Metal &&
+            attr.getKind() == ParsedAttr::AT_MetalAttribute)) {
         state.getSema().Diag(attr.getLoc(), diag::err_attribute_not_type_attr)
             << attr << attr.isRegularKeywordAttribute();
         attr.setUsedAsTypeAttr();
@@ -9401,17 +9417,22 @@ static void processTypeAttrs(TypeProcessingState &state, QualType &type,
     case ParsedAttr::AT_MetalThreadgroupImageblockAddressSpace:
     case ParsedAttr::AT_MetalRayDataAddressSpace:
     case ParsedAttr::AT_MetalObjectDataAddressSpace:
+    case ParsedAttr::AT_MetalGenericAddressSpace:
     case ParsedAttr::AT_AddressSpace:
     case ParsedAttr::AT_SYCLPrivateAddressSpace:
     case ParsedAttr::AT_SYCLGlobalAddressSpace:
     case ParsedAttr::AT_SYCLLocalAddressSpace:
     case ParsedAttr::AT_SYCLConstantAddressSpace:
     case ParsedAttr::AT_SYCLGenericAddressSpace:
-      HandleAddressSpaceTypeAttribute(type, attr, state);
+      HandleAddressSpaceTypeAttribute(type, attr, state, Coherent);
       attr.setUsedAsTypeAttr();
       break;
     case ParsedAttr::AT_MetalCoherent:
-      type = handleMetalCoherentAttr(type, attr, state);
+      // The type is made by the address space attribute, wherever the two
+      // are written. Without one beside it, coherence is of the device
+      // address space, as on the argument of a partial specialization.
+      if (!AddressSpaceWritten && Coherent != LangAS::Default)
+        type = state.getSema().Context.getAddrSpaceQualType(type, Coherent);
       attr.setUsedAsTypeAttr();
       break;
     case ParsedAttr::AT_HLSLGroupSharedAddressSpace:
@@ -9453,6 +9474,11 @@ static void processTypeAttrs(TypeProcessingState &state, QualType &type,
       break;
     case ParsedAttr::AT_ExtVectorType:
       HandleExtVectorTypeAttr(type, attr, state.getSema());
+      attr.setUsedAsTypeAttr();
+      break;
+    case ParsedAttr::AT_MetalPackedVectorType:
+      HandleExtVectorTypeAttr(type, attr, state.getSema(),
+                              VectorKind::MetalPacked);
       attr.setUsedAsTypeAttr();
       break;
     case ParsedAttr::AT_NeonVectorType:

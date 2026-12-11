@@ -1031,6 +1031,11 @@ private:
   /// Steps taken by this initialization.
   SmallVector<Step, 4> Steps;
 
+  /// The list stands for a vector literal of Metal written as a constructor
+  /// call, `float4(a, b)`: its elements convert as an assignment does, with
+  /// none of the narrowing a braced initializer refuses.
+  bool MetalVectorLiteral = false;
+
 public:
   /// Describes why initialization failed.
   enum FailureKind {

@@ -6250,3 +6250,6 @@ def CountedByRef : Builtin {
 // C++26 reflection metafunctions.
 //===----------------------------------------------------------------------===//
 include "clang/Basic/BuiltinsMeta.td"
+
+// Metal
+include "clang/Basic/BuiltinsMetal.td"

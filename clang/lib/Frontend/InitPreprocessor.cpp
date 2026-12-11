@@ -392,6 +392,88 @@ static void AddObjCXXARCLibstdcxxDefines(const LangOptions &LangOpts,
   Builder.append(Result);
 }
 
+/// The macros of Metal that change with the standard and with the OS, and the
+/// declarations its headers are written against.
+static void defineMetalMacros(MacroBuilder &Builder,
+                              const LangOptions &LangOpts) {
+  // A standard of macOS has other limits than one of iOS, and a unified
+  // standard, Metal 3 and later, has the ones of macOS.
+  bool MacOS = !LangOpts.MetalIOS;
+  auto V = LangOpts.getMetalVersion();
+  unsigned AirVersion = V < LangOptions::Metal_200
+                            ? (V <= LangOptions::Metal_100
+                                   ? 10600
+                                   : 10800 + (V - LangOptions::Metal_110) * 30)
+                            : 20000 + (V - LangOptions::Metal_200) * 100;
+  Builder.defineMacro("__AIR_VERSION__", Twine(AirVersion));
+
+  bool OldMacOS = MacOS && V < LangOptions::Metal_230;
+  Builder.defineMacro("__MAX_CONSTANT_BUFFERS__", OldMacOS ? "14u" : "31u");
+  Builder.defineMacro("__MAX_CONSTANT_BUFFER_SIZE__",
+                      OldMacOS ? "65536u" : "4294967295u");
+  Builder.defineMacro("__MAX_TEXTURES__",
+                      !MacOS && V < LangOptions::Metal_220 ? "31u" : "128u");
+  bool ShortVote =
+      V < LangOptions::Metal_230 && (!MacOS || V < LangOptions::Metal_210);
+  Builder.defineMacro("__METAL_VOTE_T__",
+                      ShortVote ? "unsigned int" : "long unsigned int");
+  if (V >= LangOptions::Metal_120) {
+    Builder.defineMacro("__MAX_FUNCTION_CONSTANT_INDEX__", "65535");
+    Builder.defineMacro("__MAX_PATCH_DATA_ATTRIBUTES__", "29u");
+    Builder.defineMacro("__MAX_TESSELLATION_CONTROL_POINTS__", "32u");
+  }
+
+  // What stays the same in every standard and under every flag.
+#define METAL_DEFINE(Name, Value) Builder.defineMacro(#Name, #Value);
+#include "clang/Basic/MetalMacros.def"
+
+  // The names the headers of the standard library are written with: the type
+  // of the bfloat, which Metal 3.1 brought, and the handles of the runtime. A
+  // handle is an opaque value of the runtime, which the compiler knows by its
+  // name only.
+  if (V >= LangOptions::Metal_310)
+    Builder.append("typedef __bf16 bfloat;\n");
+  Builder.append(R"metal(
+enum class __metal_command_buffer_t : unsigned int {};
+enum class __metal_compute_pipeline_state_t : unsigned int {};
+enum class __metal_depth_2d_array_t : unsigned int {};
+enum class __metal_depth_2d_ms_array_t : unsigned int {};
+enum class __metal_depth_2d_ms_t : unsigned int {};
+enum class __metal_depth_2d_t : unsigned int {};
+enum class __metal_depth_cube_array_t : unsigned int {};
+enum class __metal_depth_cube_t : unsigned int {};
+enum class __metal_depth_stencil_state_t : unsigned int {};
+enum class __metal_function_handle_t : unsigned int {};
+enum class __metal_imageblock_t : unsigned int {};
+enum class __metal_instance_acceleration_structure_t : unsigned int {};
+enum class __metal_interpolant_t : unsigned int {};
+enum class __metal_intersection_function_table_t : unsigned int {};
+enum class __metal_intersection_query_t : unsigned int {};
+enum class __metal_intersection_result_t : unsigned int {};
+enum class __metal_mesh_grid_properties_t : unsigned int {};
+enum class __metal_mesh_t : unsigned int {};
+enum class __metal_patch_control_point_t : unsigned int {};
+enum class __metal_primitive_acceleration_structure_t : unsigned int {};
+enum class __metal_render_pipeline_state_t : unsigned int {};
+enum class __metal_sampler_t : unsigned int {};
+enum class __metal_tensor_t : unsigned int {};
+enum class __metal_tensor_thread_t : unsigned int {};
+enum class __metal_texture_1d_array_t : unsigned int {};
+enum class __metal_texture_1d_t : unsigned int {};
+enum class __metal_texture_2d_array_t : unsigned int {};
+enum class __metal_texture_2d_ms_array_t : unsigned int {};
+enum class __metal_texture_2d_ms_t : unsigned int {};
+enum class __metal_texture_2d_t : unsigned int {};
+enum class __metal_texture_3d_t : unsigned int {};
+enum class __metal_texture_buffer_1d_t : unsigned int {};
+enum class __metal_texture_cube_array_t : unsigned int {};
+enum class __metal_texture_cube_t : unsigned int {};
+enum class __metal_threadgroup_event_t : unsigned int {};
+enum class __metal_vertex_value_t : unsigned int {};
+enum class __metal_visible_function_table_t : unsigned int {};
+)metal");
+}
+
 static void InitializeStandardPredefinedMacros(const TargetInfo &TI,
                                                const LangOptions &LangOpts,
                                                const FrontendOptions &FEOpts,
@@ -455,6 +537,8 @@ static void InitializeStandardPredefinedMacros(const TargetInfo &TI,
       Builder.defineMacro("__METAL_IOS__", "1");
     else
       Builder.defineMacro("__METAL__", "1");
+
+    defineMetalMacros(Builder, LangOpts);
   }
 
   // C++ [cpp.predefined]p1:
@@ -1090,8 +1174,14 @@ static void InitializePredefinedMacros(const TargetInfo &TI,
   if (CGOpts.OptimizeSize != 0)
     Builder.defineMacro("__OPTIMIZE_SIZE__");
 
-  if (LangOpts.FastMath)
+  if (LangOpts.FastMath) {
     Builder.defineMacro("__FAST_MATH__");
+    // The two names the headers of Metal know it by.
+    if (LangOpts.Metal) {
+      Builder.defineMacro("__METAL_MATH_FP32_FUNCTIONS_FAST__");
+      Builder.defineMacro("__CLANG_CUDA_APPROX_TRANSCENDENTALS__");
+    }
+  }
 
   // Initialize target-specific preprocessor defines.
 

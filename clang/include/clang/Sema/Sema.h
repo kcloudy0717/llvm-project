@@ -167,6 +167,7 @@ class SemaCodeCompletion;
 class SemaCUDA;
 class SemaDirectX;
 class SemaHLSL;
+class SemaMetal;
 class SemaHexagon;
 class SemaLoongArch;
 class SemaM68k;
@@ -1531,6 +1532,11 @@ public:
     return *HLSLPtr;
   }
 
+  SemaMetal &Metal() {
+    assert(MetalPtr);
+    return *MetalPtr;
+  }
+
   SemaHexagon &Hexagon() {
     assert(HexagonPtr);
     return *HexagonPtr;
@@ -1666,6 +1672,7 @@ private:
   std::unique_ptr<SemaCUDA> CUDAPtr;
   std::unique_ptr<SemaDirectX> DirectXPtr;
   std::unique_ptr<SemaHLSL> HLSLPtr;
+  std::unique_ptr<SemaMetal> MetalPtr;
   std::unique_ptr<SemaHexagon> HexagonPtr;
   std::unique_ptr<SemaLoongArch> LoongArchPtr;
   std::unique_ptr<SemaM68k> M68kPtr;
@@ -15560,7 +15567,8 @@ public:
   ///
   /// Run the required checks for the extended vector type.
   QualType BuildExtVectorType(QualType T, Expr *ArraySize,
-                              SourceLocation AttrLoc);
+                              SourceLocation AttrLoc,
+                              VectorKind VecKind = VectorKind::Generic);
   QualType BuildMatrixType(QualType T, Expr *NumRows, Expr *NumColumns,
                            SourceLocation AttrLoc);
 

@@ -983,6 +983,7 @@ NumericLiteralParser::NumericLiteralParser(StringRef TokSpelling,
   isFloat = false;
   isImaginary = false;
   isFloat16 = false;
+  isBFloat16 = false;
   isFloat128 = false;
   MicrosoftInteger = 0;
   isFract = false;
@@ -1071,6 +1072,24 @@ NumericLiteralParser::NumericLiteralParser(StringRef TokSpelling,
       HasSize = true;
       isHalf = true;
       continue;  // Success.
+    case 'b':    // FP Suffix for "__bf16": bf and BF16, Metal 3.1 and later
+    case 'B':
+      // The shaders write 1.0bf; the limits of the type are written
+      // 1.0BF16.
+      if (!LangOpts.Metal ||
+          LangOpts.getMetalVersion() < LangOptions::Metal_310 ||
+          !isFPConstant || HasSize)
+        break;
+      if (s + 1 == ThisTokEnd || (s[1] != 'f' && s[1] != 'F'))
+        break;
+      HasSize = true;
+      // The step of the loop eats the last character, 'f' or '6'.
+      if (s + 3 < ThisTokEnd && s[2] == '1' && s[3] == '6')
+        s += 3; // success, eat up 3 characters.
+      else
+        s += 1; // success, eat up 1 character.
+      isBFloat16 = true;
+      continue;    // Success.
     case 'f':      // FP Suffix for "float"
     case 'F':
       if (!isFPConstant) break;  // Error for integer constant.
@@ -1249,6 +1268,7 @@ NumericLiteralParser::NumericLiteralParser(StringRef TokSpelling,
         isSizeT = false;
         isFloat = false;
         isFloat16 = false;
+        isBFloat16 = false;
         isHalf = false;
         isImaginary = false;
         isBitInt = false;

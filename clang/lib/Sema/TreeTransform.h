@@ -1032,7 +1032,8 @@ public:
   /// By default, performs semantic analysis when building the vector type.
   /// Subclasses may override this routine to provide different behavior.
   QualType RebuildExtVectorType(QualType ElementType, unsigned NumElements,
-                                SourceLocation AttributeLoc);
+                                SourceLocation AttributeLoc,
+                                VectorKind VecKind);
 
   /// Build a new potentially dependently-sized extended vector type
   /// given the element type and number of elements.
@@ -1041,7 +1042,8 @@ public:
   /// Subclasses may override this routine to provide different behavior.
   QualType RebuildDependentSizedExtVectorType(QualType ElementType,
                                               Expr *SizeExpr,
-                                              SourceLocation AttributeLoc);
+                                              SourceLocation AttributeLoc,
+                                              VectorKind VecKind);
 
   /// Build a new matrix type given the element type and dimensions.
   QualType RebuildConstantMatrixType(QualType ElementType, unsigned NumRows,
@@ -6301,7 +6303,8 @@ QualType TreeTransform<Derived>::TransformDependentSizedExtVectorType(
   if (getDerived().AlwaysRebuild() || ElementType != T->getElementType() ||
       Size.get() != OrigSize) {
     Result = getDerived().RebuildDependentSizedExtVectorType(
-        ElementType, Size.get(), T->getAttributeLoc());
+        ElementType, Size.get(), T->getAttributeLoc(),
+        T->isPacked() ? VectorKind::MetalPacked : VectorKind::Generic);
     if (Result.isNull())
       return QualType();
   }
@@ -6513,7 +6516,8 @@ QualType TreeTransform<Derived>::TransformExtVectorType(TypeLocBuilder &TLB,
   if (getDerived().AlwaysRebuild() ||
       ElementType != T->getElementType()) {
     Result = getDerived().RebuildExtVectorType(ElementType, T->getNumElements(),
-                                               TL.getAttrNameLoc());
+                                               TL.getAttrNameLoc(),
+                                               T->getVectorKind());
     if (Result.isNull())
       return QualType();
   }
@@ -18335,24 +18339,25 @@ QualType TreeTransform<Derived>::RebuildDependentVectorType(
   return SemaRef.BuildVectorType(ElementType, SizeExpr, AttributeLoc);
 }
 
-template<typename Derived>
-QualType TreeTransform<Derived>::RebuildExtVectorType(QualType ElementType,
-                                                      unsigned NumElements,
-                                                 SourceLocation AttributeLoc) {
+template <typename Derived>
+QualType TreeTransform<Derived>::RebuildExtVectorType(
+    QualType ElementType, unsigned NumElements, SourceLocation AttributeLoc,
+    VectorKind VecKind) {
   llvm::APInt numElements(SemaRef.Context.getIntWidth(SemaRef.Context.IntTy),
                           NumElements, true);
   IntegerLiteral *VectorSize
     = IntegerLiteral::Create(SemaRef.Context, numElements, SemaRef.Context.IntTy,
                              AttributeLoc);
-  return SemaRef.BuildExtVectorType(ElementType, VectorSize, AttributeLoc);
+  return SemaRef.BuildExtVectorType(ElementType, VectorSize, AttributeLoc,
+                                    VecKind);
 }
 
-template<typename Derived>
-QualType
-TreeTransform<Derived>::RebuildDependentSizedExtVectorType(QualType ElementType,
-                                                           Expr *SizeExpr,
-                                                  SourceLocation AttributeLoc) {
-  return SemaRef.BuildExtVectorType(ElementType, SizeExpr, AttributeLoc);
+template <typename Derived>
+QualType TreeTransform<Derived>::RebuildDependentSizedExtVectorType(
+    QualType ElementType, Expr *SizeExpr, SourceLocation AttributeLoc,
+    VectorKind VecKind) {
+  return SemaRef.BuildExtVectorType(ElementType, SizeExpr, AttributeLoc,
+                                    VecKind);
 }
 
 template <typename Derived>

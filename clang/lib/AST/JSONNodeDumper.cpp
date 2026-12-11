@@ -728,6 +728,7 @@ void JSONNodeDumper::VisitVectorType(const VectorType *VT) {
   JOS.attribute("numElements", VT->getNumElements());
   switch (VT->getVectorKind()) {
   case VectorKind::Generic:
+  case VectorKind::MetalPacked:
     break;
   case VectorKind::AltiVecVector:
     JOS.attribute("vectorKind", "altivec");

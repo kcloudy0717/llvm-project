@@ -4752,6 +4752,7 @@ void Parser::ParseDeclarationSpecifiers(
     case tok::kw_threadgroup_imageblock:
     case tok::kw_ray_data:
     case tok::kw_object_data:
+    case tok::kw___metal_generic:
       ParseOpenCLQualifiers(DS.getAttributes());
       break;
     case tok::kw_coherent:
@@ -5927,6 +5928,7 @@ bool Parser::isTypeSpecifierQualifier(const Token &Tok) {
   case tok::kw_threadgroup_imageblock:
   case tok::kw_ray_data:
   case tok::kw_object_data:
+  case tok::kw___metal_generic:
   case tok::kw_coherent:
     return true;
 
@@ -6227,6 +6229,7 @@ bool Parser::isDeclarationSpecifier(
   case tok::kw_threadgroup_imageblock:
   case tok::kw_ray_data:
   case tok::kw_object_data:
+  case tok::kw___metal_generic:
   case tok::kw_coherent:
 #define GENERIC_IMAGE_TYPE(ImgType, Id) case tok::kw_##ImgType##_t:
 #include "clang/Basic/OpenCLImageTypes.def"
@@ -6495,6 +6498,7 @@ void Parser::ParseTypeQualifierListOpt(
     case tok::kw_threadgroup_imageblock:
     case tok::kw_ray_data:
     case tok::kw_object_data:
+    case tok::kw___metal_generic:
       ParseOpenCLQualifiers(DS.getAttributes());
       break;
     case tok::kw_coherent:

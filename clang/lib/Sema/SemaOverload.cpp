@@ -2164,6 +2164,13 @@ static bool IsVectorConversion(Sema &S, QualType FromType, QualType ToType,
         ICK = ICK_Boolean_Conversion;
         return true;
       }
+      // Metal converts a packed vector to the padded one of the same elements,
+      // and back.
+      if (S.getLangOpts().Metal &&
+          S.Context.isPackedVectorConversion(FromType, ToType)) {
+        ICK = ICK_Vector_Conversion;
+        return true;
+      }
       // There are no other conversions between extended vector types.
       return false;
     }
@@ -6020,6 +6027,13 @@ static ImplicitConversionSequence TryObjectArgumentInitialization(
                  FromType, ImplicitParamType);
       return ICS;
     }
+  } else if (S.getLangOpts().Metal && ImplicitParamType.hasAddressSpace() &&
+             ImplicitParamType.getAddressSpace() != LangAS::metal_thread) {
+    // An object of Metal without an address space qualifier lives in the
+    // thread address space: a member function of another one takes no part.
+    ICS.setBad(BadConversionSequence::bad_qualifiers, FromType,
+               ImplicitParamType);
+    return ICS;
   }
 
   // Check that we have either the same type or a derived type. It

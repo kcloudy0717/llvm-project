@@ -2146,6 +2146,7 @@ void TextNodeDumper::VisitDependentSizedExtVectorType(
 void TextNodeDumper::VisitVectorType(const VectorType *T) {
   switch (T->getVectorKind()) {
   case VectorKind::Generic:
+  case VectorKind::MetalPacked:
     break;
   case VectorKind::AltiVecVector:
     OS << " altivec";

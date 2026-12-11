@@ -530,7 +530,7 @@ ALIAS("read_only", __read_only      , KEYOPENCLC | KEYOPENCLCXX)
 ALIAS("write_only", __write_only    , KEYOPENCLC | KEYOPENCLCXX)
 ALIAS("read_write", __read_write    , KEYOPENCLC | KEYOPENCLCXX)
 // OpenCL builtins
-KEYWORD(__builtin_astype            , KEYOPENCLC | KEYOPENCLCXX)
+KEYWORD(__builtin_astype            , KEYOPENCLC | KEYOPENCLCXX | KEYMETAL)
 #define GENERIC_IMAGE_TYPE(ImgType, Id) KEYWORD(ImgType##_t, KEYOPENCLC | KEYOPENCLCXX)
 #include "clang/Basic/OpenCLImageTypes.def"
 KEYWORD(pipe                        , KEYOPENCLC | KEYOPENCLCXX)
@@ -574,6 +574,24 @@ KEYWORD(coherent                    , KEYMETAL)
 KEYWORD(vertex                      , KEYMETAL)
 KEYWORD(fragment                    , KEYMETAL)
 KEYWORD(as_type                     , KEYMETAL)
+KEYWORD(__metal_generic             , KEYMETAL)
+
+// Metal type traits
+TYPE_TRAIT_1(__is_metal_buffer, IsMetalBuffer, KEYMETAL)
+TYPE_TRAIT_1(__is_metal_buffer_pointee, IsMetalBufferPointee, KEYMETAL)
+TYPE_TRAIT_1(__is_metal_color_texture_channel, IsMetalColorTextureChannel, KEYMETAL)
+TYPE_TRAIT_1(__is_metal_depth_texture_channel, IsMetalDepthTextureChannel, KEYMETAL)
+TYPE_TRAIT_1(__is_metal_simdgroup_matrix_element, IsMetalSimdgroupMatrixElement, KEYMETAL)
+TYPE_TRAIT_1(__is_metal_vertex_value_underlying_type, IsMetalVertexValueUnderlyingType, KEYMETAL)
+TYPE_TRAIT_1(__is_metal_explicit_layout_imageblock_struct, IsMetalExplicitLayoutImageblockStruct, KEYMETAL)
+TYPE_TRAIT_1(__is_metal_implicit_layout_imageblock_struct, IsMetalImplicitLayoutImageblockStruct, KEYMETAL)
+TYPE_TRAIT_1(__is_metal_explicit_layout_imageblock_slice_storage, IsMetalExplicitLayoutImageblockSliceStorage, KEYMETAL)
+TYPE_TRAIT_1(__is_metal_implicit_layout_imageblock_slice_storage, IsMetalImplicitLayoutImageblockSliceStorage, KEYMETAL)
+TYPE_TRAIT_1(__is_metal_intersection_tag, IsMetalIntersectionTag, KEYMETAL)
+TYPE_TRAIT_1(__is_metal_mesh_vertex, IsMetalMeshVertex, KEYMETAL)
+TYPE_TRAIT_1(__is_metal_mesh_primitive, IsMetalMeshPrimitive, KEYMETAL)
+TYPE_TRAIT_1(__is_metal_patch_control_point_struct, IsMetalPatchControlPointStruct, KEYMETAL)
+TYPE_TRAIT_2(__is_metal_color_texture_imageblock_slice_storage_valid, IsMetalColorTextureImageblockSliceStorageValid, KEYMETAL)
 
 // Borland Extensions.
 KEYWORD(__pascal                    , KEYALL)

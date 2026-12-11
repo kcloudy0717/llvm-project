@@ -14726,4 +14726,12 @@ def err_cuda_device_kernel_launch_not_supported
 def err_cuda_device_kernel_launch_require_rdc
     : Error<"kernel launch from __device__ or __global__ function requires "
             "relocatable device code (i.e. requires -fgpu-rdc)">;
+
+// Metal builtins
+def err_metal_builtin_num_args
+    : Error<"too %select{few|many}0 arguments to call to builtin %1, "
+            "expected %select{at least |at most }0%2, have %3">;
+def err_metal_builtin_type
+    : Error<"the arguments of the call to the builtin %0 do not fit the types "
+            "it takes%select{|, which give a result of type %1}2">;
 } // end of sema component.

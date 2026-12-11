@@ -1558,7 +1558,7 @@ ExpectedType ASTNodeImporter::VisitDependentSizedExtVectorType(
   if (Err)
     return std::move(Err);
   return Importer.getToContext().getDependentSizedExtVectorType(
-      ToElementType, ToSizeExpr, ToAttrLoc);
+      ToElementType, ToSizeExpr, ToAttrLoc, T->isPacked());
 }
 
 ExpectedType ASTNodeImporter::VisitVectorType(const VectorType *T) {

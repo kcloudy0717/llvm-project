@@ -5735,6 +5735,24 @@ def MetalObjectDataAddressSpace : TypeAttr {
   let Documentation = [Undocumented];
 }
 
+// The generic address space, spelled as the internal headers of the standard
+// library spell it: the default address space written out, so that a partial
+// specialization can name it.
+def MetalGenericAddressSpace : TypeAttr {
+  let Spellings = [CustomKeyword<"__metal_generic">];
+  let LangOpts = [Metal];
+  let Documentation = [Undocumented];
+}
+
+// The packed vectors of Metal: an extended vector type whose elements follow
+// each other without padding.
+def MetalPackedVectorType : TypeAttr {
+  let Spellings = [Clang<"packed_vector_type">];
+  let Args = [ExprArgument<"NumElements">];
+  let LangOpts = [Metal];
+  let Documentation = [Undocumented];
+}
+
 // The coherent qualifier of Metal: a qualifier of the type it is written in,
 // with the scope of the coherence as its argument (device or system).
 def MetalCoherent : TypeAttr {

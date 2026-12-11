@@ -1228,7 +1228,8 @@ bool Parser::isLambdaSpecifier() {
                      tok::kw___constant, tok::kw___generic, tok::kw_requires,
                      tok::kw_noexcept, tok::kw_device, tok::kw_thread,
                      tok::kw_threadgroup, tok::kw_threadgroup_imageblock,
-                     tok::kw_ray_data, tok::kw_object_data, tok::kw_coherent,
+                     tok::kw_ray_data, tok::kw_object_data,
+                     tok::kw___metal_generic, tok::kw_coherent,
                      tok::kw_groupshared, ) ||
          Tok.isRegularKeywordAttribute() ||
          (Tok.is(tok::l_square) && NextToken().is(tok::l_square));
@@ -1440,7 +1441,7 @@ ExprResult Parser::ParseLambdaExpressionAfterIntroducer(
                     tok::kw___constant, tok::kw___generic, tok::kw_device,
                     tok::kw_thread, tok::kw_threadgroup,
                     tok::kw_threadgroup_imageblock, tok::kw_ray_data,
-                    tok::kw_object_data)) {
+                    tok::kw_object_data, tok::kw___metal_generic)) {
       ParseOpenCLQualifiers(DS.getAttributes());
       ConsumeToken();
     }

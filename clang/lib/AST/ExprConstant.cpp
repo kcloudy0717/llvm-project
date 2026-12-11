@@ -8828,6 +8828,36 @@ protected:
            Info.Ctx.BuiltinInfo.isConstantEvaluated(BuiltinOp);
   }
 
+  bool IsMetalBuiltinCall(const CallExpr *E) {
+    unsigned BuiltinOp = E->getBuiltinCallee();
+    return BuiltinOp != 0 && Info.Ctx.getLangOpts().Metal &&
+           StringRef(Info.Ctx.BuiltinInfo.getName(BuiltinOp))
+               .starts_with("__metal_");
+  }
+
+  /// A builtin of Metal is the zero of the type of its call in a constant
+  /// expression: its value is the runtime's. Its arguments are evaluated all
+  /// the same. The one the headers ask whether a structure carries a render
+  /// target is true.
+  bool VisitMetalBuiltinCall(const CallExpr *E) {
+    CallScopeRAII CallScope(Info);
+    const FunctionDecl *FD = E->getDirectCallee();
+    CallRef Call = Info.CurrentCall->createCall(FD);
+    if (!EvaluateArgs(ArrayRef(E->getArgs(), E->getNumArgs()), Call, Info, FD))
+      return false;
+    if (!CallScope.destroy())
+      return false;
+
+    if (E->getType()->isVoidType())
+      return true;
+    if (E->getBuiltinCallee() == Builtin::BI__metal_struct_has_render_target) {
+      CXXBoolLiteralExpr True(true, E->getType(), E->getExprLoc());
+      return StmtVisitorTy::Visit(&True);
+    }
+    ImplicitValueInitExpr Zero(E->getType());
+    return StmtVisitorTy::Visit(&Zero);
+  }
+
 public:
   ExprEvaluatorBase(EvalInfo &Info) : Info(Info) {}
 
@@ -9034,6 +9064,8 @@ public:
   }
 
   bool VisitCallExpr(const CallExpr *E) {
+    if (IsMetalBuiltinCall(E))
+      return VisitMetalBuiltinCall(E);
     APValue Result;
     if (!handleCallExpr(E, Result, nullptr))
       return false;
@@ -10778,6 +10810,8 @@ bool PointerExprEvaluator::visitNonBuiltinCallExpr(const CallExpr *E) {
 }
 
 bool PointerExprEvaluator::VisitCallExpr(const CallExpr *E) {
+  if (IsMetalBuiltinCall(E))
+    return VisitMetalBuiltinCall(E);
   if (!IsConstantEvaluatedBuiltinCall(E))
     return visitNonBuiltinCallExpr(E);
   return VisitBuiltinCallExpr(E, ConvertBuiltinIDToX86BuiltinID(Info.Ctx, E));
@@ -11607,6 +11641,8 @@ namespace {
     bool ZeroInitialization(const Expr *E, QualType T);
 
     bool VisitCallExpr(const CallExpr *E) {
+      if (IsMetalBuiltinCall(E))
+        return VisitMetalBuiltinCall(E);
       return handleCallExpr(E, Result, &This);
     }
     bool VisitCastExpr(const CastExpr *E);
@@ -12301,6 +12337,14 @@ bool VectorExprEvaluator::VisitCastExpr(const CastExpr *E) {
     return Success(Elts, E);
   }
   case CK_BitCast: {
+    // A packed vector of Metal converts to the padded one of the same elements
+    // and back outside of a constant expression only.
+    if (Info.Ctx.isPackedVectorConversion(SETy, E->getType())) {
+      Info.FFDiag(E, diag::note_constexpr_invalid_cast)
+          << diag::ConstexprInvalidCastKind::ThisConversionOrReinterpret
+          << Info.Ctx.getLangOpts().CPlusPlus;
+      return false;
+    }
     APValue SVal;
     if (!Evaluate(SVal, Info, SE))
       return false;
@@ -12851,6 +12895,8 @@ std::optional<APFloat> EvalScalarMinMaxFp(const APFloat &A, const APFloat &B,
 }
 
 bool VectorExprEvaluator::VisitCallExpr(const CallExpr *E) {
+  if (IsMetalBuiltinCall(E))
+    return VisitMetalBuiltinCall(E);
   if (!IsConstantEvaluatedBuiltinCall(E))
     return ExprEvaluatorBaseTy::VisitCallExpr(E);
 
@@ -15821,6 +15867,8 @@ namespace {
     }
 
     bool VisitCallExpr(const CallExpr *E) {
+      if (IsMetalBuiltinCall(E))
+        return VisitMetalBuiltinCall(E);
       return handleCallExpr(E, Result, &This);
     }
     bool VisitCastExpr(const CastExpr *E);
@@ -17168,6 +17216,8 @@ tryEvaluateBuiltinObjectSize(const Expr *E, unsigned Type, EvalInfo &Info,
 }
 
 bool IntExprEvaluator::VisitCallExpr(const CallExpr *E) {
+  if (IsMetalBuiltinCall(E))
+    return VisitMetalBuiltinCall(E);
   if (!IsConstantEvaluatedBuiltinCall(E))
     return ExprEvaluatorBaseTy::VisitCallExpr(E);
   return VisitBuiltinCallExpr(E, ConvertBuiltinIDToX86BuiltinID(Info.Ctx, E));
@@ -20971,6 +21021,8 @@ static bool TryEvaluateBuiltinNaN(const ASTContext &Context,
 }
 
 bool FloatExprEvaluator::VisitCallExpr(const CallExpr *E) {
+  if (IsMetalBuiltinCall(E))
+    return VisitMetalBuiltinCall(E);
   if (!IsConstantEvaluatedBuiltinCall(E))
     return ExprEvaluatorBaseTy::VisitCallExpr(E);
 
@@ -21933,6 +21985,8 @@ bool ComplexExprEvaluator::VisitInitListExpr(const InitListExpr *E) {
 }
 
 bool ComplexExprEvaluator::VisitCallExpr(const CallExpr *E) {
+  if (IsMetalBuiltinCall(E))
+    return VisitMetalBuiltinCall(E);
   if (!IsConstantEvaluatedBuiltinCall(E))
     return ExprEvaluatorBaseTy::VisitCallExpr(E);
 

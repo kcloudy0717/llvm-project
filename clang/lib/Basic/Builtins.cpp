@@ -155,6 +155,9 @@ static bool builtinIsSupported(const llvm::StringTable &Strings,
   /* HLSLMode Unsupported */
   if (!LangOpts.HLSL && (BuiltinInfo.Langs & HLSL_LANG))
     return false;
+  /* MetalMode Unsupported */
+  if (!LangOpts.Metal && (BuiltinInfo.Langs & METAL_LANG))
+    return false;
   /* ObjC Unsupported */
   if (!LangOpts.ObjC && BuiltinInfo.Langs == OBJC_LANG)
     return false;

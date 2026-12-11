@@ -4205,13 +4205,16 @@ class DependentSizedExtVectorType : public Type, public llvm::FoldingSetNode {
 
   Expr *SizeExpr;
 
+  /// Whether the vector is a packed one of Metal.
+  bool Packed;
+
   /// The element type of the array.
   QualType ElementType;
 
   SourceLocation loc;
 
   DependentSizedExtVectorType(QualType ElementType, QualType can,
-                              Expr *SizeExpr, SourceLocation loc);
+                              Expr *SizeExpr, SourceLocation loc, bool Packed);
 
 public:
   Expr *getSizeExpr() const { return SizeExpr; }
@@ -4221,16 +4224,18 @@ public:
   bool isSugared() const { return false; }
   QualType desugar() const { return QualType(this, 0); }
 
+  bool isPacked() const { return Packed; }
+
   static bool classof(const Type *T) {
     return T->getTypeClass() == DependentSizedExtVector;
   }
 
   void Profile(llvm::FoldingSetNodeID &ID, const ASTContext &Context) {
-    Profile(ID, Context, getElementType(), getSizeExpr());
+    Profile(ID, Context, getElementType(), getSizeExpr(), isPacked());
   }
 
   static void Profile(llvm::FoldingSetNodeID &ID, const ASTContext &Context,
-                      QualType ElementType, Expr *SizeExpr);
+                      QualType ElementType, Expr *SizeExpr, bool Packed);
 };
 
 enum class VectorKind {
@@ -4296,7 +4301,10 @@ enum class VectorKind {
   RVVFixedLengthMaskRatio64,
   RVVFixedLengthMaskRatio64_1,
   RVVFixedLengthMaskRatio64_2,
-  RVVFixedLengthMaskRatio64_4
+  RVVFixedLengthMaskRatio64_4,
+
+  /// is a packed vector of Metal: no padding after its elements
+  MetalPacked
 };
 
 // The helpers below rely on the order of the RVV fixed-length kinds:
@@ -4501,11 +4509,14 @@ public:
 class ExtVectorType : public VectorType {
   friend class ASTContext; // ASTContext creates these.
 
-  ExtVectorType(QualType vecType, unsigned nElements, QualType canonType)
-      : VectorType(ExtVector, vecType, nElements, canonType,
-                   VectorKind::Generic) {}
+  ExtVectorType(QualType vecType, unsigned nElements, QualType canonType,
+                VectorKind vecKind)
+      : VectorType(ExtVector, vecType, nElements, canonType, vecKind) {}
 
 public:
+  /// Whether the vector is a packed one of Metal.
+  bool isPacked() const { return getVectorKind() == VectorKind::MetalPacked; }
+
   static int getPointAccessorIdx(char c) {
     switch (c) {
     default: return -1;

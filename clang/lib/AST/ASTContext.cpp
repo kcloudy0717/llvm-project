@@ -2164,6 +2164,12 @@ TypeInfo ASTContext::getTypeInfoImpl(const Type *T) const {
       Align = llvm::bit_ceil(Align);
       Width = llvm::alignTo(Width, Align);
     }
+    // A packed vector of Metal has the alignment of its element and no
+    // padding after its last one: three floats take twelve bytes.
+    if (VT->getVectorKind() == VectorKind::MetalPacked) {
+      Width = EltInfo.Width * VT->getNumElements();
+      Align = std::max<unsigned>(8, EltInfo.Align);
+    }
     // Adjust the alignment based on the target max.
     uint64_t TargetVectorAlign = Target->getMaxVectorAlign();
     if (TargetVectorAlign && TargetVectorAlign < Align)
@@ -4832,8 +4838,8 @@ QualType ASTContext::getDependentVectorType(QualType VecType, Expr *SizeExpr,
 
 /// getExtVectorType - Return the unique reference to an extended vector type of
 /// the specified element type and size. VectorType must be a built-in type.
-QualType ASTContext::getExtVectorType(QualType vecType,
-                                      unsigned NumElts) const {
+QualType ASTContext::getExtVectorType(QualType vecType, unsigned NumElts,
+                                      VectorKind VecKind) const {
   assert(vecType->isBuiltinType() || vecType->isDependentType() ||
          (vecType->isBitIntType() &&
           // Only support _BitInt elements with byte-sized power of 2 NumBits.
@@ -4841,8 +4847,7 @@ QualType ASTContext::getExtVectorType(QualType vecType,
 
   // Check if we've already instantiated a vector of this type.
   llvm::FoldingSetNodeID ID;
-  VectorType::Profile(ID, vecType, NumElts, Type::ExtVector,
-                      VectorKind::Generic);
+  VectorType::Profile(ID, vecType, NumElts, Type::ExtVector, VecKind);
   llvm::FoldingSetInsertToken Token;
   if (VectorType *VTP = VectorTypes.lookup(ID, Token))
     return QualType(VTP, 0);
@@ -4851,26 +4856,26 @@ QualType ASTContext::getExtVectorType(QualType vecType,
   // so fill in the canonical type field.
   QualType Canonical;
   if (!vecType.isCanonical()) {
-    Canonical = getExtVectorType(getCanonicalType(vecType), NumElts);
+    Canonical = getExtVectorType(getCanonicalType(vecType), NumElts, VecKind);
 
     // Get the new insert position for the node we care about.
     VectorType *NewIP = VectorTypes.lookup(ID, Token);
     assert(!NewIP && "Shouldn't be in the map!"); (void)NewIP;
   }
   auto *New = new (*this, alignof(ExtVectorType))
-      ExtVectorType(vecType, NumElts, Canonical);
+      ExtVectorType(vecType, NumElts, Canonical, VecKind);
   VectorTypes.insert(New, Token);
   addType(New);
   return QualType(New, 0);
 }
 
-QualType
-ASTContext::getDependentSizedExtVectorType(QualType vecType,
-                                           Expr *SizeExpr,
-                                           SourceLocation AttrLoc) const {
+QualType ASTContext::getDependentSizedExtVectorType(QualType vecType,
+                                                    Expr *SizeExpr,
+                                                    SourceLocation AttrLoc,
+                                                    bool Packed) const {
   llvm::FoldingSetNodeID ID;
   DependentSizedExtVectorType::Profile(ID, *this, getCanonicalType(vecType),
-                                       SizeExpr);
+                                       SizeExpr, Packed);
 
   llvm::FoldingSetInsertToken Token;
   DependentSizedExtVectorType *Canon =
@@ -4881,12 +4886,13 @@ ASTContext::getDependentSizedExtVectorType(QualType vecType,
     // the canonical type for a newly-built type.
     New = new (*this, alignof(DependentSizedExtVectorType))
         DependentSizedExtVectorType(vecType, QualType(Canon, 0), SizeExpr,
-                                    AttrLoc);
+                                    AttrLoc, Packed);
   } else {
     QualType CanonVecTy = getCanonicalType(vecType);
     if (CanonVecTy == vecType) {
       New = new (*this, alignof(DependentSizedExtVectorType))
-          DependentSizedExtVectorType(vecType, QualType(), SizeExpr, AttrLoc);
+          DependentSizedExtVectorType(vecType, QualType(), SizeExpr, AttrLoc,
+                                      Packed);
 
       DependentSizedExtVectorType *CanonCheck =
           DependentSizedExtVectorTypes.lookup(ID, Token);
@@ -4894,10 +4900,11 @@ ASTContext::getDependentSizedExtVectorType(QualType vecType,
       (void)CanonCheck;
       DependentSizedExtVectorTypes.insert(New, Token);
     } else {
-      QualType CanonExtTy = getDependentSizedExtVectorType(CanonVecTy, SizeExpr,
-                                                           SourceLocation());
+      QualType CanonExtTy = getDependentSizedExtVectorType(
+          CanonVecTy, SizeExpr, SourceLocation(), Packed);
       New = new (*this, alignof(DependentSizedExtVectorType))
-          DependentSizedExtVectorType(vecType, CanonExtTy, SizeExpr, AttrLoc);
+          DependentSizedExtVectorType(vecType, CanonExtTy, SizeExpr, AttrLoc,
+                                      Packed);
     }
   }
 
@@ -11164,6 +11171,17 @@ static bool areCompatCoopMatrixTypes(const CooperativeMatrixType *LHS,
          LHS->getUse() == RHS->getUse();
 }
 
+bool ASTContext::isPackedVectorConversion(QualType From, QualType To) const {
+  const auto *FromVector = From->getAs<ExtVectorType>();
+  const auto *ToVector = To->getAs<ExtVectorType>();
+  if (!FromVector || !ToVector ||
+      FromVector->isPacked() == ToVector->isPacked() ||
+      FromVector->getNumElements() != ToVector->getNumElements())
+    return false;
+  return hasSameUnqualifiedType(FromVector->getElementType(),
+                                ToVector->getElementType());
+}
+
 bool ASTContext::areCompatibleVectorTypes(QualType FirstVec,
                                           QualType SecondVec) {
   assert(FirstVec->isVectorType() && "FirstVec should be a vector type");
@@ -15110,15 +15128,16 @@ static QualType getCommonNonSugarTypeNode(const ASTContext &Ctx, const Type *X,
   case Type::ExtVector: {
     const auto *VX = cast<ExtVectorType>(X), *VY = cast<ExtVectorType>(Y);
     assert(VX->getNumElements() == VY->getNumElements());
+    assert(VX->getVectorKind() == VY->getVectorKind());
     return Ctx.getExtVectorType(getCommonElementType(Ctx, VX, VY),
-                                VX->getNumElements());
+                                VX->getNumElements(), VX->getVectorKind());
   }
   case Type::DependentSizedExtVector: {
     const auto *VX = cast<DependentSizedExtVectorType>(X),
                *VY = cast<DependentSizedExtVectorType>(Y);
-    return Ctx.getDependentSizedExtVectorType(getCommonElementType(Ctx, VX, VY),
-                                              getCommonSizeExpr(Ctx, VX, VY),
-                                              getCommonAttrLoc(VX, VY));
+    return Ctx.getDependentSizedExtVectorType(
+        getCommonElementType(Ctx, VX, VY), getCommonSizeExpr(Ctx, VX, VY),
+        getCommonAttrLoc(VX, VY), VX->isPacked());
   }
   case Type::DependentVector: {
     const auto *VX = cast<DependentVectorType>(X),

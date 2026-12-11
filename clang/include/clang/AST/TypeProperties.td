@@ -216,12 +216,8 @@ let Class = DependentVectorType in {
 }
 
 let Class = ExtVectorType in {
-  def : Override {
-    let IgnoredProperties = [ "vectorKind" ];
-  }
-
   def : Creator<[{
-    return ctx.getExtVectorType(elementType, numElements);
+    return ctx.getExtVectorType(elementType, numElements, vectorKind);
   }]>;
 }
 
@@ -235,9 +231,13 @@ let Class = DependentSizedExtVectorType in {
   def : Property<"attributeLoc", SourceLocation> {
     let Read = [{ node->getAttributeLoc() }];
   }
+  def : Property<"packed", Bool> {
+    let Read = [{ node->isPacked() }];
+  }
 
   def : Creator<[{
-    return ctx.getDependentSizedExtVectorType(elementType, size, attributeLoc);
+    return ctx.getDependentSizedExtVectorType(elementType, size, attributeLoc,
+                                              packed);
   }]>;
 }
 

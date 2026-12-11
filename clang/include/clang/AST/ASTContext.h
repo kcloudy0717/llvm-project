@@ -1912,16 +1912,17 @@ public:
   /// of the specified element type and size.
   ///
   /// \pre \p VectorType must be a built-in type.
-  QualType getExtVectorType(QualType VectorType, unsigned NumElts) const;
+  QualType getExtVectorType(QualType VectorType, unsigned NumElts,
+                            VectorKind VecKind = VectorKind::Generic) const;
 
   /// \pre Return a non-unique reference to the type for a dependently-sized
   /// vector of the specified element type.
   ///
   /// FIXME: We will need these to be uniqued, or at least comparable, at some
   /// point.
-  QualType getDependentSizedExtVectorType(QualType VectorType,
-                                          Expr *SizeExpr,
-                                          SourceLocation AttrLoc) const;
+  QualType getDependentSizedExtVectorType(QualType VectorType, Expr *SizeExpr,
+                                          SourceLocation AttrLoc,
+                                          bool Packed = false) const;
 
   /// Return the unique reference to the matrix type of the specified element
   /// type and size
@@ -2820,6 +2821,11 @@ public:
   /// \note This ignores whether they are target-specific (AltiVec or Neon)
   /// types.
   bool areCompatibleVectorTypes(QualType FirstVec, QualType SecondVec);
+
+  /// Whether \p From converts to \p To as a packed vector of Metal does: both
+  /// are extended vectors of the same count and element type, and one of them
+  /// is packed.
+  bool isPackedVectorConversion(QualType From, QualType To) const;
 
   /// Return true if two OverflowBehaviorTypes are compatible for assignment.
   /// This checks both the underlying type compatibility and the overflow

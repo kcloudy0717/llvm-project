@@ -333,9 +333,13 @@ ConvertTypeToDiagnosticString(ASTContext &Context, QualType Ty,
       std::string DecoratedString;
       llvm::raw_string_ostream OS(DecoratedString);
       const char *Values = VTy->getNumElements() > 1 ? "values" : "value";
-      OS << "'" << S << "' (vector of " << VTy->getNumElements() << " '"
-         << VTy->getElementType().getAsString(Context.getPrintingPolicy())
-         << "' " << Values << ")";
+      // A packed vector of Metal is a kind of its own, and is named so.
+      const char *Packed =
+          VTy->getVectorKind() == VectorKind::MetalPacked ? "packed " : "";
+      std::string Element =
+          VTy->getElementType().getAsString(Context.getPrintingPolicy());
+      OS << "'" << S << "' (" << Packed << "vector of " << VTy->getNumElements()
+         << " '" << Element << "' " << Values << ")";
       return DecoratedString;
     }
   }

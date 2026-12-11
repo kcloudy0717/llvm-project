@@ -2235,10 +2235,13 @@ static TemplateDeductionResult DeduceTemplateArgumentsByTypeMatch(
       QualType ElementType;
       if (const auto *VA = A->getAs<ExtVectorType>()) {
         // Make sure that the vectors have the same number of elements.
-        if (VP->getNumElements() != VA->getNumElements())
+        if (VP->getNumElements() != VA->getNumElements() ||
+            VP->getVectorKind() != VA->getVectorKind())
           return TemplateDeductionResult::NonDeducedMismatch;
         ElementType = VA->getElementType();
       } else if (const auto *VA = A->getAs<DependentSizedExtVectorType>()) {
+        if (VP->isPacked() != VA->isPacked())
+          return TemplateDeductionResult::NonDeducedMismatch;
         // We can't check the number of elements, since the argument has a
         // dependent number of elements. This can only occur during partial
         // ordering.
@@ -2312,6 +2315,8 @@ static TemplateDeductionResult DeduceTemplateArgumentsByTypeMatch(
       const auto *VP = P->castAs<DependentSizedExtVectorType>();
 
       if (const auto *VA = A->getAs<ExtVectorType>()) {
+        if (VP->isPacked() != VA->isPacked())
+          return TemplateDeductionResult::NonDeducedMismatch;
         // Perform deduction on the element types.
         if (auto Result = DeduceTemplateArgumentsByTypeMatch(
                 S, TemplateParams, VP->getElementType(), VA->getElementType(),
@@ -2337,6 +2342,8 @@ static TemplateDeductionResult DeduceTemplateArgumentsByTypeMatch(
       }
 
       if (const auto *VA = A->getAs<DependentSizedExtVectorType>()) {
+        if (VP->isPacked() != VA->isPacked())
+          return TemplateDeductionResult::NonDeducedMismatch;
         // Perform deduction on the element types.
         if (auto Result = DeduceTemplateArgumentsByTypeMatch(
                 S, TemplateParams, VP->getElementType(), VA->getElementType(),

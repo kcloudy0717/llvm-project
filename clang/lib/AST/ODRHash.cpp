@@ -1070,6 +1070,7 @@ public:
   void VisitDependentSizedExtVectorType(const DependentSizedExtVectorType *T) {
     AddQualType(T->getElementType());
     AddStmt(T->getSizeExpr());
+    ID.AddBoolean(T->isPacked());
     VisitType(T);
   }
 

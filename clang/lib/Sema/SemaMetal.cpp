@@ -1,0 +1,585 @@
+//===- SemaMetal.cpp - Semantic Analysis for Metal constructs -------------===//
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+// The semantic analysis of what the headers of Metal need from the compiler.
+//
+//===----------------------------------------------------------------------===//
+
+#include "clang/Sema/SemaMetal.h"
+
+#include "clang/AST/ASTContext.h"
+#include "clang/AST/Attr.h"
+#include "clang/AST/Decl.h"
+#include "clang/AST/DeclCXX.h"
+#include "clang/AST/Expr.h"
+#include "clang/AST/Type.h"
+#include "clang/Basic/AddressSpaces.h"
+#include "clang/Basic/Builtins.h"
+#include "clang/Basic/DiagnosticSema.h"
+#include "clang/Basic/IdentifierTable.h"
+#include "clang/Basic/SourceLocation.h"
+#include "clang/Basic/Specifiers.h"
+#include "clang/Basic/TypeTraits.h"
+#include "clang/Sema/Sema.h"
+#include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallVector.h"
+#include "llvm/ADT/StringRef.h"
+#include "llvm/ADT/StringSwitch.h"
+#include <optional>
+#include <utility>
+
+using namespace clang;
+
+namespace {
+
+enum class RuleKind {
+  Arg,     // The type of an argument.
+  Pointed, // The type an argument points to.
+  Elem,    // The element type of an argument.
+  Unsig,   // The unsigned counterpart of the element type of an argument.
+  Vector,  // A type, or a vector of it with as many elements as an argument.
+  Fixed,   // A type the rule names.
+  Void,    // No result.
+};
+
+/// A rule, and for Fixed and Vector the type it names.
+struct RuleForm {
+  RuleKind Kind;
+  unsigned Argument;
+  llvm::StringLiteral Type;
+};
+
+/// The rule of a builtin of Metal and the number of arguments its calls take:
+/// from MinArgs up to MaxArgs, or from MinArgs up when MaxArgs is -1.
+struct Rule {
+  RuleForm Form;
+  int MinArgs;
+  int MaxArgs;
+};
+
+#define ARG(K)                                                                 \
+  RuleForm { RuleKind::Arg, K, llvm::StringLiteral("") }
+#define POINTED(K)                                                             \
+  RuleForm { RuleKind::Pointed, K, llvm::StringLiteral("") }
+#define ELEM(K)                                                                \
+  RuleForm { RuleKind::Elem, K, llvm::StringLiteral("") }
+#define UNSIG(K)                                                               \
+  RuleForm { RuleKind::Unsig, K, llvm::StringLiteral("") }
+#define VECTOR(K, T)                                                           \
+  RuleForm { RuleKind::Vector, K, #T }
+#define FIXED(...)                                                             \
+  RuleForm { RuleKind::Fixed, 0, #__VA_ARGS__ }
+#define VOID                                                                   \
+  RuleForm { RuleKind::Void, 0, llvm::StringLiteral("") }
+// A rule may hold a comma of its own, VECTOR(0, int), so the rest is one list.
+#define METAL_BUILTIN(ID, ...)                                                 \
+  case Builtin::ID:                                                            \
+    return Rule{__VA_ARGS__};
+
+/// The rule of a builtin function of Metal, and none for any other builtin.
+std::optional<Rule> ruleOf(unsigned BuiltinID) {
+  switch (BuiltinID) {
+#define GET_METAL_TYPE_RULES
+#include "clang/Basic/Builtins.inc"
+  default:
+    return std::nullopt;
+  }
+}
+
+#undef METAL_BUILTIN
+#undef VOID
+#undef FIXED
+#undef VECTOR
+#undef UNSIG
+#undef ELEM
+#undef POINTED
+#undef ARG
+
+/// The type as the type checker sees it: no sugar, no qualifiers on it.
+QualType plain(QualType T) {
+  return T.getCanonicalType().getLocalUnqualifiedType();
+}
+
+bool isOneOf(QualType T, ArrayRef<QualType> Types) {
+  return llvm::is_contained(Types, plain(T));
+}
+
+/// The scalar a type is made of and how many of them there are: a vector has
+/// its elements, anything else is one of itself.
+std::pair<QualType, unsigned> elements(QualType T) {
+  if (const auto *V = T->getAs<VectorType>())
+    return {V->getElementType(), V->getNumElements()};
+  return {T, 1};
+}
+
+/// Whether the type is one of the scalars, or a vector of a number of them
+/// among the counts.
+bool isScalarOrVectorOf(ASTContext &C, QualType T, ArrayRef<QualType> Scalars,
+                        ArrayRef<unsigned> Counts) {
+  auto [Scalar, Count] = elements(plain(T));
+  return llvm::is_contained(Counts, Count) && isOneOf(Scalar, Scalars);
+}
+
+/// The scalars a pixel or the attribute of a vertex is made of: every integer
+/// and floating-point type of Metal up to 32 bits.
+SmallVector<QualType, 9> smallScalars(ASTContext &C) {
+  return {C.BoolTy,        C.CharTy,          C.UnsignedCharTy,
+          C.ShortTy,       C.UnsignedShortTy, C.IntTy,
+          C.UnsignedIntTy, C.HalfTy,          C.FloatTy};
+}
+
+/// The scalars the data of an imageblock with an explicit layout is made of:
+/// the small ones and the 64-bit integers.
+SmallVector<QualType, 11> layoutScalars(ASTContext &C) {
+  SmallVector<QualType, 11> Scalars = smallScalars(C);
+  Scalars.push_back(C.LongTy);
+  Scalars.push_back(C.UnsignedLongTy);
+  return Scalars;
+}
+
+/// The channels of a texture with color data.
+SmallVector<QualType, 7> colorChannels(ASTContext &C) {
+  return {C.ShortTy,        C.UnsignedShortTy, C.IntTy,  C.UnsignedIntTy,
+          C.UnsignedLongTy, C.HalfTy,          C.FloatTy};
+}
+
+/// Whether the type is written as a packed vector: a vector of the attribute
+/// `packed_vector_type`, which has no padding after its last elements.
+bool isPackedVector(QualType T) {
+  const auto *V = T->getAs<ExtVectorType>();
+  return V && V->isPacked();
+}
+
+/// Whether the type is one the predefines make for the handles of the
+/// runtime: the enumerations named `__metal_*_t`. They stand for a texture, a
+/// sampler, an imageblock and the other objects a shader can't take apart.
+bool isHandle(QualType T) {
+  const auto *E = plain(T)->getAs<EnumType>();
+  if (!E || !E->getDecl()->getDeclContext()->isTranslationUnit())
+    return false;
+  llvm::StringRef Name = E->getDecl()->getName();
+  return Name.starts_with("__metal_") && Name.ends_with("_t");
+}
+
+/// Whether the declaration is in the namespace that has the names given, the
+/// innermost last, and that is in the translation unit.
+bool isInNamespace(const NamedDecl *D, ArrayRef<llvm::StringRef> Namespaces) {
+  const DeclContext *Context = D->getDeclContext();
+  for (llvm::StringRef Name : llvm::reverse(Namespaces)) {
+    if (!Context->isNamespace() ||
+        cast<NamespaceDecl>(Context)->getName() != Name)
+      return false;
+    Context = Context->getParent();
+  }
+  return Context->isTranslationUnit();
+}
+
+/// Whether the type is the record the standard library of Metal declares in
+/// its namespace under the name.
+bool isMetalRecord(QualType T, llvm::StringLiteral Name) {
+  const auto *RD = plain(T)->getAsRecordDecl();
+  return RD && RD->getIdentifier() && RD->getName() == Name &&
+         isInNamespace(RD, {"metal"});
+}
+
+/// Whether the type is a texture, a sampler or an imageblock: a handle the
+/// runtime hands out, wrapped in the type of the standard library.
+bool isTextureOrSampler(ASTContext &C, QualType T) {
+  return isMetalRecord(T, "texture") || isMetalRecord(T, "depth2d") ||
+         isMetalRecord(T, "depth2d_ms") ||
+         isMetalRecord(T, "depth2d_ms_array") ||
+         isMetalRecord(T, "depthcube") || isMetalRecord(T, "depthcube_array") ||
+         isMetalRecord(T, "sampler") || isMetalRecord(T, "imageblock");
+}
+
+/// Whether the type is the atomic of the standard library.
+bool isAtomic(QualType T) {
+  const auto *RD = plain(T)->getAsRecordDecl();
+  return RD && RD->getIdentifier() && RD->getName() == "_atomic" &&
+         isInNamespace(RD, {"metal"});
+}
+
+/// Whether the type is the atomic of the standard library over one of the
+/// scalars.
+bool isAtomicOf(ASTContext &C, QualType T, ArrayRef<QualType> Scalars) {
+  const auto *RD = plain(T)->getAsRecordDecl();
+  if (!RD || !RD->getIdentifier() || RD->getName() != "_atomic" ||
+      !isInNamespace(RD, {"metal"}))
+    return false;
+  const auto *S = dyn_cast<ClassTemplateSpecializationDecl>(RD);
+  return S && S->getTemplateArgs().size() == 1 &&
+         isOneOf(S->getTemplateArgs()[0].getAsType(), Scalars);
+}
+
+/// Whether a pointer or a reference is in an address space a buffer lives in.
+bool isInBufferAddressSpace(QualType T) {
+  LangAS AS = T.getAddressSpace();
+  return AS == LangAS::metal_device || AS == LangAS::metal_device_coherent ||
+         AS == LangAS::metal_system_coherent || AS == LangAS::metal_constant;
+}
+
+/// The type an argument of a pointer type points to, with its arrays taken
+/// off.
+QualType pointed(QualType T) {
+  QualType Pointee = plain(T->getPointeeType());
+  while (const auto *A = Pointee->getAsArrayTypeUnsafe())
+    Pointee = plain(A->getElementType());
+  return Pointee;
+}
+
+/// Whether the type is a pointer or a reference that a buffer can be bound
+/// to: one in the device or the constant address space, to a value that is
+/// no pointer and no function.
+bool isBuffer(QualType T) {
+  T = T.getCanonicalType();
+  if (!(T->isPointerType() || T->isReferenceType()) ||
+      !isInBufferAddressSpace(T))
+    return false;
+  QualType Pointee = pointed(T);
+  return !Pointee->isPointerType() && !Pointee->isReferenceType() &&
+         !Pointee->isFunctionType();
+}
+
+/// Whether a buffer can hold a value of the type: a scalar that is no handle
+/// of the runtime, an array or a structure whose members a buffer can hold,
+/// or a pointer or a reference in the address space of a buffer to a value
+/// that is none of those.
+bool isBufferPointee(ASTContext &C, QualType T) {
+  T = plain(T);
+  if (T->isPointerType() || T->isReferenceType()) {
+    if (!isInBufferAddressSpace(T))
+      return false;
+    QualType Pointee = plain(T->getPointeeType());
+    return !Pointee->isPointerType() && !Pointee->isReferenceType() &&
+           !Pointee->isFunctionType() && !isTextureOrSampler(C, Pointee);
+  }
+  if (isHandle(T) || T->isFunctionType())
+    return false;
+  if (const auto *A = T->getAsArrayTypeUnsafe())
+    return isBufferPointee(C, A->getElementType());
+  if (const auto *RD = T->getAsRecordDecl())
+    // The members of the bases belong to the base, which the buffer holds by
+    // its own declaration.
+    return llvm::all_of(RD->fields(), [&](const FieldDecl *F) {
+      return isBufferPointee(C, F->getType());
+    });
+  return true;
+}
+
+/// Whether the field has the attribute of Metal with the name.
+bool hasMetalAttribute(const FieldDecl *F, llvm::StringLiteral Name) {
+  for (const auto *A : F->attrs())
+    if (const auto *M = dyn_cast<MetalAttributeAttr>(A))
+      if (M->getAttrName() && M->getAttrName()->getName() == Name)
+        return true;
+  return false;
+}
+
+/// Whether a member of a structure of an imageblock with an explicit layout
+/// can have the type: a scalar, a vector or a matrix of the layout's scalars,
+/// an array of them, or a structure of them with members.
+bool isExplicitLayoutMember(ASTContext &C, QualType T) {
+  T = plain(T);
+  if (T->isMatrixType())
+    return isOneOf(T->castAs<MatrixType>()->getElementType(), layoutScalars(C));
+  if (isScalarOrVectorOf(C, T, layoutScalars(C), {1, 2, 3, 4, 8, 16}))
+    return true;
+  if (const auto *A = T->getAsArrayTypeUnsafe())
+    return isExplicitLayoutMember(C, A->getElementType());
+  if (const auto *RD = T->getAsRecordDecl())
+    return RD->isStruct() && !RD->field_empty() && !isAtomic(T) &&
+           llvm::all_of(RD->fields(), [&](const FieldDecl *F) {
+             return isExplicitLayoutMember(C, F->getType());
+           });
+  return false;
+}
+
+/// Whether the field is one of a structure of an imageblock with an explicit
+/// layout: one without a color attachment, of a type the layout takes, or
+/// with a location for the attributes of a vertex.
+bool isExplicitLayoutField(ASTContext &C, const FieldDecl *F) {
+  QualType T = plain(F->getType());
+  if (hasMetalAttribute(F, "attribute")) {
+    return !isPackedVector(F->getType()) &&
+           isScalarOrVectorOf(C, pointed(F->getType()), smallScalars(C),
+                              {1, 2, 3, 4});
+  }
+  // A color attachment makes the layout the runtime's, unless it is on an
+  // array.
+  if (hasMetalAttribute(F, "color") && !T->isArrayType())
+    return false;
+  return isExplicitLayoutMember(C, T);
+}
+
+/// Whether a field of the vertices or the primitives of a mesh can have the
+/// type: a scalar or a vector of the small types, an atomic of one of them,
+/// or a structure whose fields all can.
+bool isMeshField(ASTContext &C, QualType T, unsigned Depth) {
+  T = plain(T);
+  if (isPackedVector(T))
+    return false;
+  if (isAtomicOf(C, T, {C.IntTy, C.UnsignedIntTy, C.FloatTy, C.HalfTy}))
+    return true;
+  if (isScalarOrVectorOf(C, T, smallScalars(C), {1, 2, 3, 4}))
+    return true;
+  const auto *RD = T->getAsRecordDecl();
+  return Depth < 8 && RD && RD->isStruct() &&
+         llvm::all_of(
+             RD->fields(),
+             [&](const FieldDecl *F) {
+               return isMeshField(C, F->getType(), Depth + 1);
+             });
+}
+
+/// Whether the type is a structure whose every field can be one of the
+/// vertices or the primitives of a mesh.
+bool isMeshStruct(ASTContext &C, QualType T) {
+  const auto *RD = plain(T)->getAsRecordDecl();
+  return RD && RD->isStruct() &&
+         llvm::all_of(RD->fields(), [&](const FieldDecl *F) {
+           return isMeshField(C, F->getType(), 1);
+         });
+}
+
+/// Whether the type is a structure of the control points of a patch: every
+/// field has a location for the attributes of a vertex, and is a scalar or a
+/// vector of the small types or a structure.
+bool isPatchControlPointStruct(ASTContext &C, QualType T) {
+  const auto *RD = plain(T)->getAsRecordDecl();
+  return RD && RD->isStruct() &&
+         llvm::all_of(RD->fields(), [&](const FieldDecl *F) {
+           if (!hasMetalAttribute(F, "attribute"))
+             return false;
+           if (plain(F->getType())->getAsRecordDecl())
+             return true;
+           return !isPackedVector(F->getType()) &&
+                  isScalarOrVectorOf(C, F->getType(), smallScalars(C),
+                                     {1, 2, 3, 4});
+         });
+}
+
+/// Whether the type is a structure of an imageblock whose layout the runtime
+/// computes: every field is a color attachment of a type the layout takes.
+bool isImplicitLayoutImageblockStruct(ASTContext &C, QualType T) {
+  const auto *RD = plain(T)->getAsRecordDecl();
+  return RD && RD->isStruct() && !RD->field_empty() &&
+         llvm::all_of(RD->fields(), [&](const FieldDecl *F) {
+           return hasMetalAttribute(F, "color") &&
+                  isScalarOrVectorOf(C, F->getType(),
+                                     {C.ShortTy, C.UnsignedShortTy, C.IntTy,
+                                      C.UnsignedIntTy, C.HalfTy, C.FloatTy},
+                                     {1, 2, 3, 4});
+         });
+}
+
+/// Whether the type is a structure of an imageblock with an explicit layout.
+bool isExplicitLayoutImageblockStruct(ASTContext &C, QualType T) {
+  const auto *RD = plain(T)->getAsRecordDecl();
+  return RD && RD->isStruct() && !RD->field_empty() &&
+         llvm::all_of(RD->fields(), [&](const FieldDecl *F) {
+           return isExplicitLayoutField(C, F);
+         });
+}
+
+/// The side a type of a texture's channel comes in: floating-point, signed
+/// or unsigned.
+enum class ChannelKind { Floating, Signed, Unsigned };
+
+std::optional<ChannelKind> channelKind(ASTContext &C, QualType T) {
+  if (isOneOf(T, {C.FloatTy, C.HalfTy}))
+    return ChannelKind::Floating;
+  if (isOneOf(T, {C.CharTy, C.ShortTy, C.IntTy}))
+    return ChannelKind::Signed;
+  if (isOneOf(T, {C.UnsignedCharTy, C.UnsignedShortTy, C.UnsignedIntTy}))
+    return ChannelKind::Unsigned;
+  return std::nullopt;
+}
+
+/// Whether a slice of an imageblock with the storage type can be written to
+/// a texture with the channel: the storage is a scalar or a vector of 1, 2 or
+/// 4 elements of a type of the channel's side.
+bool isColorTextureImageblockSliceStorageValid(ASTContext &C, QualType Storage,
+                                               QualType Channel) {
+  std::optional<ChannelKind> Side = channelKind(C, Channel);
+  auto [Scalar, Count] = elements(plain(Storage));
+  return Side && channelKind(C, Scalar) == Side &&
+         llvm::is_contained(ArrayRef<unsigned>{1, 2, 4}, Count);
+}
+
+/// Whether the type is one of the tags with which the ray tracing of the
+/// standard library names a kind of intersection data.
+bool isIntersectionTag(QualType T) {
+  const auto *RD = plain(T)->getAsRecordDecl();
+  if (!RD || !RD->getIdentifier() ||
+      !isInNamespace(RD, {"metal", "raytracing"}))
+    return false;
+  return llvm::StringSwitch<bool>(RD->getName())
+      .Case("instancing", true)
+      .Case("triangle_data", true)
+      .Case("world_space_data", true)
+      .Case("primitive_motion", true)
+      .Case("instance_motion", true)
+      .Case("extended_limits", true)
+      .Case("curve_data", true)
+      .Case("max_levels", true)
+      .Case("intersection_function_buffer", true)
+      .Case("user_data", true)
+      .Default(false);
+}
+
+} // namespace
+
+SemaMetal::SemaMetal(Sema &S) : SemaBase(S) {}
+
+bool SemaMetal::isBuiltin(unsigned BuiltinID) const {
+  return ruleOf(BuiltinID).has_value();
+}
+
+QualType SemaMetal::namedType(llvm::StringRef Name) {
+  ASTContext &C = getASTContext();
+  if (Name == "float2")
+    return C.getExtVectorType(C.FloatTy, 2);
+  if (Name == "void *")
+    return C.getPointerType(C.VoidTy);
+  if (Name == "const device void *")
+    return C.getPointerType(
+        C.getConstType(C.getAddrSpaceQualType(C.VoidTy, LangAS::metal_device)));
+  QualType Scalar = llvm::StringSwitch<QualType>(Name)
+                        .Case("bool", C.BoolTy)
+                        .Case("int", C.IntTy)
+                        .Case("unsigned int", C.UnsignedIntTy)
+                        .Case("unsigned short", C.UnsignedShortTy)
+                        .Case("unsigned char", C.UnsignedCharTy)
+                        .Case("unsigned long", C.UnsignedLongTy)
+                        .Case("float", C.FloatTy)
+                        .Default(QualType());
+  if (!Scalar.isNull())
+    return Scalar;
+
+  // The name of one of the types the predefines make for the handles of the
+  // runtime.
+  DeclarationName Handle(&C.Idents.get(Name));
+  for (NamedDecl *D : C.getTranslationUnitDecl()->lookup(Handle))
+    if (auto *TD = dyn_cast<TypeDecl>(D))
+      return C.getTypeDeclType(TD);
+  return QualType();
+}
+
+ExprResult SemaMetal::CheckBuiltinCall(unsigned BuiltinID, CallExpr *TheCall) {
+  ASTContext &C = getASTContext();
+  std::optional<Rule> R = ruleOf(BuiltinID);
+  if (!R)
+    return ExprResult(TheCall);
+
+  int NumArgs = TheCall->getNumArgs();
+  bool TooFew = NumArgs < R->MinArgs;
+  if (TooFew || (R->MaxArgs >= 0 && NumArgs > R->MaxArgs)) {
+    Diag(TheCall->getRParenLoc(), diag::err_metal_builtin_num_args)
+        << TooFew << C.BuiltinInfo.getName(BuiltinID)
+        << (TooFew ? R->MinArgs : R->MaxArgs) << NumArgs;
+    return ExprError();
+  }
+
+  // A builtin of Metal has no signature, and the rule takes the types of
+  // the arguments as they are written: only an lvalue becomes its value.
+  for (unsigned I = 0, N = TheCall->getNumArgs(); I != N; ++I)
+    if (Expr *E = TheCall->getArg(I); E->isGLValue())
+      TheCall->setArg(I, SemaRef.DefaultFunctionArrayLvalueConversion(E).get());
+
+  QualType Argument = R->Form.Argument < (unsigned)NumArgs
+                          ? TheCall->getArg(R->Form.Argument)->getType()
+                          : QualType();
+  QualType Result;
+  switch (R->Form.Kind) {
+  case RuleKind::Arg:
+    Result = Argument;
+    break;
+  case RuleKind::Pointed:
+    Result = Argument.isNull() ? QualType() : Argument->getPointeeType();
+    break;
+  case RuleKind::Elem:
+    Result = elements(Argument).first;
+    break;
+  case RuleKind::Unsig: {
+    auto [Element, Count] = elements(Argument);
+    if (Element->isSignedIntegerType())
+      Element = C.getCorrespondingUnsignedType(Element);
+    Result = Count > 1 ? C.getExtVectorType(Element, Count) : Element;
+    break;
+  }
+  case RuleKind::Vector: {
+    Result = namedType(R->Form.Type);
+    if (unsigned Count = elements(Argument).second;
+        Count > 1 && !Result.isNull())
+      Result = C.getExtVectorType(Result, Count);
+    break;
+  }
+  case RuleKind::Fixed:
+    Result = namedType(R->Form.Type);
+    break;
+  case RuleKind::Void:
+    Result = C.VoidTy;
+    break;
+  }
+  if (Result.isNull()) {
+    Diag(TheCall->getBeginLoc(), diag::err_metal_builtin_type)
+        << C.BuiltinInfo.getName(BuiltinID) << R->Form.Type
+        << !R->Form.Type.empty();
+    return ExprError();
+  }
+  TheCall->setType(Result.getUnqualifiedType());
+  return ExprResult(TheCall);
+}
+
+bool SemaMetal::EvaluateTypeTrait(TypeTrait Kind, ArrayRef<QualType> Args) {
+  ASTContext &C = getASTContext();
+  QualType T = Args[0];
+  switch (Kind) {
+  case UTT_IsMetalBuffer:
+    return isBuffer(T);
+  case UTT_IsMetalBufferPointee:
+    return isBufferPointee(C, T);
+  case UTT_IsMetalColorTextureChannel:
+    return isScalarOrVectorOf(C, T, colorChannels(C), {1});
+  case UTT_IsMetalDepthTextureChannel:
+    return isOneOf(T, {C.FloatTy});
+  case UTT_IsMetalSimdgroupMatrixElement:
+    return isOneOf(T, {C.HalfTy, C.BFloat16Ty, C.FloatTy});
+  case UTT_IsMetalVertexValueUnderlyingType:
+    return isScalarOrVectorOf(C, T, smallScalars(C), {1, 2, 3, 4});
+  case UTT_IsMetalExplicitLayoutImageblockStruct:
+    return isExplicitLayoutImageblockStruct(C, T);
+  case UTT_IsMetalImplicitLayoutImageblockStruct:
+    return isImplicitLayoutImageblockStruct(C, T);
+  case UTT_IsMetalExplicitLayoutImageblockSliceStorage:
+    return isScalarOrVectorOf(C, T,
+                              {C.CharTy, C.UnsignedCharTy, C.ShortTy,
+                               C.UnsignedShortTy, C.IntTy, C.UnsignedIntTy,
+                               C.HalfTy, C.FloatTy},
+                              {1, 2, 4});
+  case UTT_IsMetalImplicitLayoutImageblockSliceStorage:
+    return isScalarOrVectorOf(C, T,
+                              {C.ShortTy, C.UnsignedShortTy, C.IntTy,
+                               C.UnsignedIntTy, C.HalfTy, C.FloatTy},
+                              {1, 2, 3, 4});
+  case UTT_IsMetalIntersectionTag:
+    return isIntersectionTag(T);
+  case UTT_IsMetalMeshVertex:
+    // The position of the vertices can be a `float4` by itself.
+    return (isOneOf(T, {C.FloatTy}) && elements(plain(T)).second == 4) ||
+           isMeshStruct(C, T);
+  case UTT_IsMetalMeshPrimitive:
+    return T->isVoidType() || isMeshStruct(C, T);
+  case UTT_IsMetalPatchControlPointStruct:
+    return isPatchControlPointStruct(C, T);
+  case BTT_IsMetalColorTextureImageblockSliceStorageValid:
+    return isColorTextureImageblockSliceStorageValid(C, T, Args[1]);
+  default:
+    llvm_unreachable("not a type trait of Metal");
+  }
+}

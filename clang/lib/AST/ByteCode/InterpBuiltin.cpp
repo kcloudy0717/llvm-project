@@ -4817,9 +4817,55 @@ static bool interp__builtin_meta_is_type(InterpState &S, CodePtr OpPC,
   return true;
 }
 
+/// A builtin of Metal is the zero of the type of its call in a constant
+/// expression: its value is the runtime's. The one the headers ask the value of
+/// is whether a structure carries a render target, which is answered with true.
+static bool interpMetalBuiltin(InterpState &S, const CallExpr *Call,
+                               uint32_t BuiltinID) {
+  QualType ReturnType = Call->getType();
+  // The arguments leave as they came, the last first.
+  for (unsigned I = Call->getNumArgs(); I != 0; --I)
+    discard(S.Stk,
+            S.Ctx.classify(Call->getArg(I - 1)->getType()).value_or(PT_Ptr));
+
+  if (ReturnType->isVoidType())
+    return true;
+
+  // A composite result is the storage the pointer on the stack names. The
+  // pointer was pushed before the arguments and stays there as the result.
+  if (!S.Ctx.classify(ReturnType)) {
+    const Pointer &Result = S.Stk.peek<Pointer>();
+    if (Result.canBeInitialized())
+      Result.initialize();
+    return true;
+  }
+
+  if (ReturnType->isRealFloatingType()) {
+    const llvm::fltSemantics &Semantics =
+        S.getASTContext().getFloatTypeSemantics(ReturnType);
+    Floating Zero = S.allocFloat(Semantics);
+    Zero.copy(llvm::APFloat::getZero(Semantics));
+    S.Stk.push<Floating>(Zero);
+  } else if (ReturnType->isPointerType()) {
+    S.Stk.push<Pointer>();
+  } else if (S.getASTContext().BuiltinInfo.getName(BuiltinID) ==
+             "__metal_struct_has_render_target") {
+    pushInteger(S, 1, ReturnType);
+  } else {
+    pushInteger(S, 0, ReturnType);
+  }
+  return true;
+}
+
 bool InterpretBuiltin(InterpState &S, CodePtr OpPC, const CallExpr *Call,
                       uint32_t BuiltinID) {
   const InterpFrame *Frame = S.Current;
+
+  if (S.getASTContext().getLangOpts().Metal &&
+      StringRef(S.getASTContext().BuiltinInfo.getName(BuiltinID))
+          .starts_with("__metal_"))
+    return interpMetalBuiltin(S, Call, BuiltinID);
+
   switch (BuiltinID) {
   case Builtin::BI__builtin_is_constant_evaluated:
     return interp__builtin_is_constant_evaluated(S, OpPC, Frame, Call);
@@ -4848,6 +4894,8 @@ bool InterpretBuiltin(InterpState &S, CodePtr OpPC, const CallExpr *Call,
   case Builtin::BI__builtin_nanf:
   case Builtin::BI__builtin_nanl:
   case Builtin::BI__builtin_nanf16:
+  case Builtin::BI__builtin_nanf16b:
+  case Builtin::BI__builtin_nanh:
   case Builtin::BI__builtin_nanf128:
     return interp__builtin_nan(S, OpPC, Frame, Call, /*Signaling=*/false);
 
@@ -4855,6 +4903,8 @@ bool InterpretBuiltin(InterpState &S, CodePtr OpPC, const CallExpr *Call,
   case Builtin::BI__builtin_nansf:
   case Builtin::BI__builtin_nansl:
   case Builtin::BI__builtin_nansf16:
+  case Builtin::BI__builtin_nansf16b:
+  case Builtin::BI__builtin_nansh:
   case Builtin::BI__builtin_nansf128:
     return interp__builtin_nan(S, OpPC, Frame, Call, /*Signaling=*/true);
 
@@ -4862,11 +4912,15 @@ bool InterpretBuiltin(InterpState &S, CodePtr OpPC, const CallExpr *Call,
   case Builtin::BI__builtin_huge_valf:
   case Builtin::BI__builtin_huge_vall:
   case Builtin::BI__builtin_huge_valf16:
+  case Builtin::BI__builtin_huge_valf16b:
+  case Builtin::BI__builtin_huge_valh:
   case Builtin::BI__builtin_huge_valf128:
   case Builtin::BI__builtin_inf:
   case Builtin::BI__builtin_inff:
   case Builtin::BI__builtin_infl:
   case Builtin::BI__builtin_inff16:
+  case Builtin::BI__builtin_inff16b:
+  case Builtin::BI__builtin_infh:
   case Builtin::BI__builtin_inff128:
     return interp__builtin_inf(S, OpPC, Frame, Call);
 

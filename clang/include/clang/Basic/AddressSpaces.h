@@ -84,12 +84,19 @@ enum class LangAS : unsigned {
 
   // Metal specific address spaces.
   metal_device,
+  // The device address space with the coherent qualifier on it.
+  metal_device_coherent,
+  // The device address space with the coherent qualifier on it, of the scope of
+  // the system.
+  metal_system_coherent,
   metal_constant,
   metal_thread,
   metal_threadgroup,
   metal_threadgroup_imageblock,
   metal_ray_data,
   metal_object_data,
+  // The generic address space: the default one, written out.
+  metal_generic,
 
   // This denotes the count of language-specific address spaces and also
   // the offset added to the target-specific address spaces, which are usually

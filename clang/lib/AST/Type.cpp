@@ -186,11 +186,24 @@ bool Qualifiers::isTargetAddressSpaceSupersetOf(LangAS A, LangAS B,
        B == LangAS::hlsl_push_constant))
          // The same for Metal: the this pointer of a member function without
          // an address space qualifier points to the default address space.
-         (A == LangAS::Default &&
-          (B == LangAS::metal_device || B == LangAS::metal_constant ||
+         // The generic address space of the internals headers is that address
+         // space written out, and takes the others in the same way.
+         ((A == LangAS::Default || A == LangAS::metal_generic) &&
+          (B == LangAS::metal_generic || B == LangAS::metal_device ||
+           B == LangAS::metal_device_coherent ||
+           B == LangAS::metal_system_coherent || B == LangAS::metal_constant ||
            B == LangAS::metal_thread || B == LangAS::metal_threadgroup ||
            B == LangAS::metal_threadgroup_imageblock ||
            B == LangAS::metal_ray_data || B == LangAS::metal_object_data)) ||
+         // An object of Metal without an address space qualifier lives in the
+         // thread address space, which its member functions name.
+         (A == LangAS::metal_thread && B == LangAS::Default) ||
+         // Coherence is added to a pointer of the device address space and
+         // never taken off one: coherence of the system covers that of the
+         // device.
+         (A == LangAS::metal_device_coherent && B == LangAS::metal_device) ||
+         (A == LangAS::metal_system_coherent &&
+          (B == LangAS::metal_device || B == LangAS::metal_device_coherent)) ||
     return true;
 
   // Conversions from target specific address spaces may be legal depending on
@@ -451,20 +464,22 @@ void DependentVectorType::Profile(llvm::FoldingSetNodeID &ID,
 DependentSizedExtVectorType::DependentSizedExtVectorType(QualType ElementType,
                                                          QualType can,
                                                          Expr *SizeExpr,
-                                                         SourceLocation loc)
+                                                         SourceLocation loc,
+                                                         bool Packed)
     : Type(DependentSizedExtVector, can,
            TypeDependence::DependentInstantiation |
                ElementType->getDependence() |
                (SizeExpr ? toTypeDependence(SizeExpr->getDependence())
                          : TypeDependence::None)),
-      SizeExpr(SizeExpr), ElementType(ElementType), loc(loc) {}
+      SizeExpr(SizeExpr), ElementType(ElementType), loc(loc), Packed(Packed) {}
 
 void DependentSizedExtVectorType::Profile(llvm::FoldingSetNodeID &ID,
                                           const ASTContext &Context,
-                                          QualType ElementType,
-                                          Expr *SizeExpr) {
+                                          QualType ElementType, Expr *SizeExpr,
+                                          bool Packed) {
   ID.AddPointer(ElementType.getAsOpaquePtr());
   SizeExpr->Profile(ID, Context, true);
+  ID.AddBoolean(Packed);
 }
 
 DependentAddressSpaceType::DependentAddressSpaceType(QualType PointeeType,
@@ -547,7 +562,8 @@ VectorType::VectorType(TypeClass tc, QualType vecType, unsigned nElements,
 }
 
 bool Type::isPackedVectorBoolType(const ASTContext &ctx) const {
-  if (ctx.getLangOpts().HLSL)
+  // HLSL and Metal keep a whole element for each bool of a vector.
+  if (ctx.getLangOpts().HLSL || ctx.getLangOpts().Metal)
     return false;
   return isExtVectorBoolType();
 }
@@ -4740,7 +4756,6 @@ bool AttributedType::isQualifier() const {
   case attr::TypeNullUnspecified:
   case attr::LifetimeBound:
   case attr::AddressSpace:
-  case attr::MetalCoherent:
     return true;
 
   // All other type attributes aren't qualifiers; they rewrite the modified

@@ -1298,6 +1298,7 @@ Parser::isCXXDeclarationSpecifier(ImplicitTypenameContext AllowImplicitTypename,
   case tok::kw_threadgroup_imageblock:
   case tok::kw_ray_data:
   case tok::kw_object_data:
+  case tok::kw___metal_generic:
   case tok::kw_coherent:
 
     // HLSL interpolation and address space qualifiers

@@ -30,6 +30,7 @@
 #include "clang/Sema/Ownership.h"
 #include "clang/Sema/SemaBPF.h"
 #include "clang/Sema/SemaHLSL.h"
+#include "clang/Sema/SemaMetal.h"
 #include "clang/Sema/SemaObjC.h"
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/DenseMap.h"
@@ -1570,8 +1571,13 @@ void InitListChecker::CheckSubElementType(const InitializedEntity &Entity,
         return;
       }
     } else {
+      // An element of a vector literal of Metal written as a constructor call,
+      // float4(a, b), converts as an assignment does: none of the narrowing a
+      // braced initializer refuses is looked for.
+      const bool InVectorLiteral =
+          SemaRef.getLangOpts().Metal && SemaRef.Metal().VectorLiteralDepth;
       InitializationSequence Seq(SemaRef, TmpEntity, Kind, expr,
-                                 /*TopLevelOfInitList*/ true);
+                                 /*TopLevelOfInitList*/ !InVectorLiteral);
       // C++14 [dcl.init.aggr]p13:
       //   If the assignment-expression can initialize a member, the member is
       //   initialized. Otherwise [...] brace elision is assumed
@@ -1936,7 +1942,10 @@ void InitListChecker::CheckVectorType(const InitializedEntity &Entity,
     return;
   }
 
-  if (!SemaRef.getLangOpts().OpenCL && !SemaRef.getLangOpts().HLSL ) {
+  // OpenCL, HLSL and Metal allow a vector literal to count its elements over
+  // several arguments, vectors among them: float4(float3, float).
+  if (!SemaRef.getLangOpts().OpenCL && !SemaRef.getLangOpts().HLSL &&
+      !SemaRef.getLangOpts().Metal) {
     // If the initializing element is a vector, try to copy-initialize
     // instead of breaking it apart (which is doomed to failure anyway).
     Expr *Init = IList->getInit(Index);
@@ -2032,13 +2041,18 @@ void InitListChecker::CheckVectorType(const InitializedEntity &Entity,
   }
 
   InitializedEntity ElementEntity =
-    InitializedEntity::InitializeElement(SemaRef.Context, 0, Entity);
+      InitializedEntity::InitializeElement(SemaRef.Context, 0, Entity);
+  bool VectorArgument = false;
 
   // OpenCL and HLSL initializers allow vectors to be constructed from vectors.
   for (unsigned i = 0; i < maxElements; ++i) {
     // Don't attempt to go past the end of the init list
-    if (Index >= IList->getNumInits())
+    if (Index >= IList->getNumInits()) {
+      // Metal leaves the rest of such a literal at zero.
+      if (SemaRef.getLangOpts().Metal && VectorArgument)
+        CheckEmptyInitializable(ElementEntity, IList->getEndLoc());
       break;
+    }
 
     ElementEntity.setElementIndex(Index);
 
@@ -2051,20 +2065,41 @@ void InitListChecker::CheckVectorType(const InitializedEntity &Entity,
       QualType VecType;
       const VectorType *IVT = IType->castAs<VectorType>();
       unsigned numIElts = IVT->getNumElements();
+      VectorArgument = true;
 
+      // Metal converts a packed vector among the elements to the kind of the
+      // literal, as it converts one anywhere else.
+      const VectorKind Kind = SemaRef.getLangOpts().Metal
+                                  ? VT->getVectorKind()
+                                  : IVT->getVectorKind();
       if (IType->isExtVectorType())
-        VecType = SemaRef.Context.getExtVectorType(elementType, numIElts);
+        VecType = SemaRef.Context.getExtVectorType(elementType, numIElts, Kind);
       else
-        VecType = SemaRef.Context.getVectorType(elementType, numIElts,
-                                                IVT->getVectorKind());
+        VecType = SemaRef.Context.getVectorType(elementType, numIElts, Kind);
+      // Metal converts no vector into one of another element type.
+      if (SemaRef.getLangOpts().Metal &&
+          !SemaRef.Context.hasSameUnqualifiedType(IVT->getElementType(),
+                                                  elementType)) {
+        if (!VerifyOnly)
+          SemaRef.Diag(IList->getInit(Index)->getBeginLoc(),
+                       diag::err_opencl_implicit_vector_conversion)
+              << IType << VecType;
+        hadError = true;
+        ++Index;
+        continue;
+      }
       CheckSubElementType(ElementEntity, IList, VecType, Index,
                           StructuredList, StructuredIndex);
       numEltsInit += numIElts;
     }
   }
 
-  // OpenCL and HLSL require all elements to be initialized.
-  if (numEltsInit != maxElements) {
+  // OpenCL and HLSL require all elements to be initialized, and Metal of
+  // scalars alone; a literal with a vector among its arguments may leave
+  // elements out, float4(float2, 1.0f).
+  if (numEltsInit != maxElements &&
+      !(SemaRef.getLangOpts().Metal && VectorArgument &&
+        numEltsInit < maxElements)) {
     if (!VerifyOnly)
       SemaRef.Diag(IList->getBeginLoc(),
                    diag::err_vector_incorrect_num_elements)
@@ -6731,6 +6766,28 @@ static const FieldDecl *getConstField(const RecordDecl *RD) {
   return nullptr;
 }
 
+namespace {
+/// A vector literal of Metal is being initialized. Its elements convert as an
+/// assignment does: with none of the narrowing a braced initializer refuses.
+class MetalVectorLiteralScope {
+public:
+  MetalVectorLiteralScope(Sema &S, bool InVectorLiteral)
+      : Depth(S.getLangOpts().Metal && InVectorLiteral
+                  ? &S.Metal().VectorLiteralDepth
+                  : nullptr) {
+    if (Depth)
+      ++*Depth;
+  }
+  ~MetalVectorLiteralScope() {
+    if (Depth)
+      --*Depth;
+  }
+
+private:
+  unsigned *Depth;
+};
+} // namespace
+
 void InitializationSequence::InitializeFrom(Sema &S,
                                             const InitializedEntity &Entity,
                                             const InitializationKind &Kind,
@@ -7030,8 +7087,9 @@ void InitializationSequence::InitializeFrom(Sema &S,
   // functional cast expressions which look like constructor syntax. This is
   // accomplished by converting initialization arguments to InitListExpr.
   auto ShouldTryListInitialization = [&]() -> bool {
-    // Only try list initialization for HLSL.
-    if (!S.getLangOpts().HLSL)
+    // Only try list initialization for HLSL, and for Metal, whose vector
+    // literals are written the same way: float2(a, b).
+    if (!S.getLangOpts().HLSL && !S.getLangOpts().Metal)
       return false;
 
     bool DestIsVec = DestType->isExtVectorType();
@@ -7067,6 +7125,8 @@ void InitializationSequence::InitializeFrom(Sema &S,
                      Args.back()->getEndLoc(), /*isExplicit=*/false);
     ILE->setType(DestType);
     Args[0] = ILE;
+    MetalVectorLiteralScope VectorLiteralScope(S, true);
+    MetalVectorLiteral = true;
     TryListInitialization(S, Entity, Kind, ILE, *this,
                           TreatUnavailableAsInvalid);
     return;
@@ -7974,6 +8034,8 @@ ExprResult InitializationSequence::Perform(Sema &S,
                                            const InitializationKind &Kind,
                                            MultiExprArg Args,
                                            QualType *ResultType) {
+  MetalVectorLiteralScope VectorLiteralScope(S, MetalVectorLiteral);
+
   if (Failed()) {
     Diagnose(S, Entity, Kind, Args);
     return ExprError();

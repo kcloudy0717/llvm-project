@@ -646,6 +646,8 @@ public:
       return LangAS::metal_ray_data;
     case ParsedAttr::AT_MetalObjectDataAddressSpace:
       return LangAS::metal_object_data;
+    case ParsedAttr::AT_MetalGenericAddressSpace:
+      return LangAS::metal_generic;
     default:
       return LangAS::Default;
     }

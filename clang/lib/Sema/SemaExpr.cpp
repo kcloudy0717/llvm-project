@@ -4080,7 +4080,7 @@ ExprResult Sema::ActOnNumericConstant(const Token &Tok, Scope *UDLScope) {
   } else if (Literal.isFloatingLiteral()) {
     QualType Ty;
     if (Literal.isHalf){
-      if (getLangOpts().HLSL ||
+      if (getLangOpts().HLSL || getLangOpts().Metal ||
           getOpenCLOptions().isAvailableOption("cl_khr_fp16", getLangOpts()))
         Ty = Context.HalfTy;
       else {
@@ -4093,6 +4093,8 @@ ExprResult Sema::ActOnNumericConstant(const Token &Tok, Scope *UDLScope) {
       Ty = !getLangOpts().HLSL ? Context.LongDoubleTy : Context.DoubleTy;
     else if (Literal.isFloat16)
       Ty = Context.Float16Ty;
+    else if (Literal.isBFloat16)
+      Ty = Context.BFloat16Ty;
     else if (Literal.isFloat128)
       Ty = Context.Float128Ty;
     else if (getLangOpts().HLSL)
@@ -13948,7 +13950,12 @@ QualType Sema::CheckVectorCompareOperands(ExprResult &LHS, ExprResult &RHS,
     CheckFloatComparison(Loc, LHS.get(), RHS.get(), Opc);
   }
 
-  // Return a signed type for the vector.
+  // Return a signed type for the vector, in Metal a vector of bool.
+  if (getLangOpts().Metal) {
+    if (const auto *Vec = vType->getAs<ExtVectorType>())
+      return Context.getExtVectorType(Context.BoolTy, Vec->getNumElements(),
+                                      Vec->getVectorKind());
+  }
   return GetSignedVectorType(vType);
 }
 
@@ -14152,9 +14159,18 @@ QualType Sema::CheckVectorLogicalOperands(ExprResult &LHS, ExprResult &RHS,
   QualType vType = CheckVectorOperands(LHS, RHS, Loc, false,
                                        /*AllowBothBool*/ true,
                                        /*AllowBoolConversions*/ false,
-                                       /*AllowBooleanOperation*/ false);
+                                       /*AllowBooleanOperation*/
+                                       getLangOpts().Metal);
   if (vType.isNull())
     return QualType();
+  // Metal: the logical operators take vectors of bool alone, and answer
+  // the vector.
+  if (getLangOpts().Metal) {
+    if (!vType->isExtVectorBoolType())
+      return InvalidOperands(Loc, LHS, RHS);
+    return vType;
+  }
+
   if (getLangOpts().OpenCL &&
       getLangOpts().getOpenCLCompatibleVersion() < 120 &&
       vType->hasFloatingRepresentation())
@@ -17049,7 +17065,8 @@ ExprResult Sema::CreateBuiltinUnaryOp(SourceLocation OpLoc,
       } else if (Context.getLangOpts().CPlusPlus &&
                  resultType->isVectorType()) {
         const VectorType *VTy = resultType->castAs<VectorType>();
-        if (VTy->getVectorKind() != VectorKind::Generic)
+        if (VTy->getVectorKind() != VectorKind::Generic &&
+            VTy->getVectorKind() != VectorKind::MetalPacked)
           return ExprError(Diag(OpLoc, diag::err_typecheck_unary_expr)
                            << resultType << Input.get()->getSourceRange());
 

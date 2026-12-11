@@ -1092,6 +1092,8 @@ bool ASTStructuralEquivalence::isEquivalent(
     if (!IsStructurallyEquivalent(Context, Vec1->getElementType(),
                                   Vec2->getElementType()))
       return false;
+    if (Vec1->isPacked() != Vec2->isPacked())
+      return false;
     break;
   }
 

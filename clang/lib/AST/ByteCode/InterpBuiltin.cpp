@@ -4835,8 +4835,7 @@ static bool interpMetalBuiltin(InterpState &S, const CallExpr *Call,
   // pointer was pushed before the arguments and stays there as the result.
   if (!S.Ctx.classify(ReturnType)) {
     const Pointer &Result = S.Stk.peek<Pointer>();
-    if (Result.canBeInitialized())
-      Result.initialize();
+    Result.initialize();
     return true;
   }
 

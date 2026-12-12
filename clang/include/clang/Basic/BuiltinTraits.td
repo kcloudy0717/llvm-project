@@ -41,14 +41,16 @@ def KEYHLSL : TokenKey<0x8000000>;
 def KEYFIXEDPOINT : TokenKey<0x10000000>;
 def KEYDEFERTS : TokenKey<0x20000000>;
 def KEYNOHLSL : TokenKey<0x40000000>;
+def KEYMETAL : TokenKey<0x80000000>;
 
-def KEYMAX : TokenKey<KEYNOHLSL.Value>;
+def KEYMAX : TokenKey<KEYMETAL.Value>;
 def KEYALLCXX : TokenKey<!or(KEYCXX.Value, KEYCXX11.Value, KEYCXX20.Value)>;
 def KEYALL : TokenKey<!and(!or(KEYMAX.Value, !sub(KEYMAX.Value, 1)),
                            !xor(KEYNOMS18.Value, -1),
                            !xor(KEYNOOPENCL.Value, -1),
                            !xor(KEYNOZOS.Value, -1),
-                           !xor(KEYNOHLSL.Value, -1))>;
+                           !xor(KEYNOHLSL.Value, -1),
+                           !xor(KEYMETAL.Value, -1))>;
 class Trait<string P> {
   string Prefix = P;
   string Spelling = "";
@@ -641,6 +643,82 @@ def IsVulkanTypedResourceElementCompatible : UnaryTrait {
 def IsConstantBufferElementCompatible : UnaryTrait {
   let Spelling = "__builtin_hlsl_is_constant_buffer_element_compatible";
   let KeyFlags = [KEYHLSL];
+}
+
+// Metal Type traits
+def IsMetalBuffer : UnaryTrait {
+  let Spelling = "__is_metal_buffer";
+  let KeyFlags = [KEYMETAL];
+}
+
+def IsMetalBufferPointee : UnaryTrait {
+  let Spelling = "__is_metal_buffer_pointee";
+  let KeyFlags = [KEYMETAL];
+}
+
+def IsMetalColorTextureChannel : UnaryTrait {
+  let Spelling = "__is_metal_color_texture_channel";
+  let KeyFlags = [KEYMETAL];
+}
+
+def IsMetalDepthTextureChannel : UnaryTrait {
+  let Spelling = "__is_metal_depth_texture_channel";
+  let KeyFlags = [KEYMETAL];
+}
+
+def IsMetalSimdgroupMatrixElement : UnaryTrait {
+  let Spelling = "__is_metal_simdgroup_matrix_element";
+  let KeyFlags = [KEYMETAL];
+}
+
+def IsMetalVertexValueUnderlyingType : UnaryTrait {
+  let Spelling = "__is_metal_vertex_value_underlying_type";
+  let KeyFlags = [KEYMETAL];
+}
+
+def IsMetalExplicitLayoutImageblockStruct : UnaryTrait {
+  let Spelling = "__is_metal_explicit_layout_imageblock_struct";
+  let KeyFlags = [KEYMETAL];
+}
+
+def IsMetalImplicitLayoutImageblockStruct : UnaryTrait {
+  let Spelling = "__is_metal_implicit_layout_imageblock_struct";
+  let KeyFlags = [KEYMETAL];
+}
+
+def IsMetalExplicitLayoutImageblockSliceStorage : UnaryTrait {
+  let Spelling = "__is_metal_explicit_layout_imageblock_slice_storage";
+  let KeyFlags = [KEYMETAL];
+}
+
+def IsMetalImplicitLayoutImageblockSliceStorage : UnaryTrait {
+  let Spelling = "__is_metal_implicit_layout_imageblock_slice_storage";
+  let KeyFlags = [KEYMETAL];
+}
+
+def IsMetalIntersectionTag : UnaryTrait {
+  let Spelling = "__is_metal_intersection_tag";
+  let KeyFlags = [KEYMETAL];
+}
+
+def IsMetalMeshVertex : UnaryTrait {
+  let Spelling = "__is_metal_mesh_vertex";
+  let KeyFlags = [KEYMETAL];
+}
+
+def IsMetalMeshPrimitive : UnaryTrait {
+  let Spelling = "__is_metal_mesh_primitive";
+  let KeyFlags = [KEYMETAL];
+}
+
+def IsMetalPatchControlPointStruct : UnaryTrait {
+  let Spelling = "__is_metal_patch_control_point_struct";
+  let KeyFlags = [KEYMETAL];
+}
+
+def IsMetalColorTextureImageblockSliceStorageValid : BinaryTrait {
+  let Spelling = "__is_metal_color_texture_imageblock_slice_storage_valid";
+  let KeyFlags = [KEYMETAL];
 }
 
 // OpenMP Type Traits

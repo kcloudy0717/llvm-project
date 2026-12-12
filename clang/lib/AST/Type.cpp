@@ -180,30 +180,30 @@ bool Qualifiers::isTargetAddressSpaceSupersetOf(LangAS A, LangAS B,
   // address space. This causes a problem if the structure is in a different
   // address space. We want to allow casting from these address spaces to
   // default to work around this problem.
-  if (A == LangAS::Default &&
-      (B == LangAS::hlsl_private || B == LangAS::hlsl_device ||
-       B == LangAS::hlsl_input || B == LangAS::hlsl_output ||
-       B == LangAS::hlsl_push_constant))
-         // The same for Metal: the this pointer of a member function without
-         // an address space qualifier points to the default address space.
-         // The generic address space of the internals headers is that address
-         // space written out, and takes the others in the same way.
-         ((A == LangAS::Default || A == LangAS::metal_generic) &&
-          (B == LangAS::metal_generic || B == LangAS::metal_device ||
-           B == LangAS::metal_device_coherent ||
-           B == LangAS::metal_system_coherent || B == LangAS::metal_constant ||
-           B == LangAS::metal_thread || B == LangAS::metal_threadgroup ||
-           B == LangAS::metal_threadgroup_imageblock ||
-           B == LangAS::metal_ray_data || B == LangAS::metal_object_data)) ||
-         // An object of Metal without an address space qualifier lives in the
-         // thread address space, which its member functions name.
-         (A == LangAS::metal_thread && B == LangAS::Default) ||
-         // Coherence is added to a pointer of the device address space and
-         // never taken off one: coherence of the system covers that of the
-         // device.
-         (A == LangAS::metal_device_coherent && B == LangAS::metal_device) ||
-         (A == LangAS::metal_system_coherent &&
-          (B == LangAS::metal_device || B == LangAS::metal_device_coherent)) ||
+  if ((A == LangAS::Default &&
+       (B == LangAS::hlsl_private || B == LangAS::hlsl_device ||
+        B == LangAS::hlsl_input || B == LangAS::hlsl_output ||
+        B == LangAS::hlsl_push_constant)) ||
+      // The same for Metal: the this pointer of a member function without
+      // an address space qualifier points to the default address space.
+      // The generic address space of the internals headers is that address
+      // space written out, and takes the others in the same way.
+      ((A == LangAS::Default || A == LangAS::metal_generic) &&
+       (B == LangAS::metal_generic || B == LangAS::metal_device ||
+        B == LangAS::metal_device_coherent ||
+        B == LangAS::metal_system_coherent || B == LangAS::metal_constant ||
+        B == LangAS::metal_thread || B == LangAS::metal_threadgroup ||
+        B == LangAS::metal_threadgroup_imageblock ||
+        B == LangAS::metal_ray_data || B == LangAS::metal_object_data)) ||
+      // An object of Metal without an address space qualifier lives in the
+      // thread address space, which its member functions name.
+      (A == LangAS::metal_thread && B == LangAS::Default) ||
+      // Coherence is added to a pointer of the device address space and
+      // never taken off one: coherence of the system covers that of the
+      // device.
+      (A == LangAS::metal_device_coherent && B == LangAS::metal_device) ||
+      (A == LangAS::metal_system_coherent &&
+       (B == LangAS::metal_device || B == LangAS::metal_device_coherent)))
     return true;
 
   // Conversions from target specific address spaces may be legal depending on

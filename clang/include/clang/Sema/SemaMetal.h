@@ -14,7 +14,7 @@
 #define LLVM_CLANG_SEMA_SEMETAL_H
 
 #include "clang/AST/Type.h"
-#include "clang/Basic/TypeTraits.h"
+#include "clang/Basic/BuiltinTraits.h"
 #include "clang/Sema/Ownership.h"
 #include "clang/Sema/SemaBase.h"
 #include "llvm/ADT/ArrayRef.h"

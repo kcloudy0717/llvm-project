@@ -512,10 +512,10 @@ addVectorTexturePartialSpecialization(Sema &S, NamespaceDecl *HLSLNamespace,
 
   // A precompiled header holds the specialization of the same template: that is the
   // one the template keeps, not a second one for the same arguments.
-  void *InsertPos = nullptr;
+  llvm::FoldingSetInsertToken InsertToken;
   if (ClassTemplatePartialSpecializationDecl *Existing =
           TextureTemplate->findPartialSpecialization(
-              {TemplateArgument(VectorType)}, TemplateParams, InsertPos))
+              {TemplateArgument(VectorType)}, TemplateParams, InsertToken))
     return Existing;
 
   // Create the partial specialization declaration.
@@ -546,7 +546,7 @@ addVectorTexturePartialSpecialization(Sema &S, NamespaceDecl *HLSLNamespace,
 
   // Add the partial specialization to the namespace and the class template.
   HLSLNamespace->addDecl(PartialSpec);
-  TextureTemplate->AddPartialSpecialization(PartialSpec, InsertPos);
+  TextureTemplate->AddPartialSpecialization(PartialSpec, InsertToken);
   return PartialSpec;
 }
 
@@ -1123,7 +1123,7 @@ void HLSLExternalSemaSource::CompleteType(TagDecl *Tag) {
   // Move out the callback and erase before invoking it: the callback can
   // re-enter CompleteType and mutate Completions, which invalidates It under
   // backward-shift deletion.
-  CompletionFunction Fn = std::move(It->second->getCanonicalDecl());
+  CompletionFunction Fn = std::move(It->second);
   Completions.erase(It);
-  Fn(Record);
+  Fn(Record->getCanonicalDecl());
 }

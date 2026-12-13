@@ -510,13 +510,17 @@ addVectorTexturePartialSpecialization(Sema &S, NamespaceDecl *HLSLNamespace,
           AST.IntTy, VK_LValue),
       SourceLocation()));
 
-  // A precompiled header holds the specialization of the same template: that is the
-  // one the template keeps, not a second one for the same arguments.
+  // A precompiled header holds the specialization of the same template: that is
+  // the one the template keeps, not a second one for the same arguments. It is
+  // marked as external again: the flag is not read back with it, and an
+  // instantiation asks for the definition of its pattern only while it is set.
   llvm::FoldingSetInsertToken InsertToken;
   if (ClassTemplatePartialSpecializationDecl *Existing =
           TextureTemplate->findPartialSpecialization(
-              {TemplateArgument(VectorType)}, TemplateParams, InsertToken))
+              {TemplateArgument(VectorType)}, TemplateParams, InsertToken)) {
+    Existing->getCanonicalDecl()->setHasExternalLexicalStorage();
     return Existing;
+  }
 
   // Create the partial specialization declaration.
   QualType CanonInjectedTST =

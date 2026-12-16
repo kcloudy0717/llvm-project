@@ -40,6 +40,7 @@
 #include "clang/Sema/Scope.h"
 #include "clang/Sema/ScopeInfo.h"
 #include "clang/Sema/SemaCUDA.h"
+#include "clang/Sema/SemaGLSL.h"
 #include "clang/Sema/SemaHLSL.h"
 #include "clang/Sema/SemaLambda.h"
 #include "clang/Sema/SemaMetal.h"
@@ -1553,6 +1554,11 @@ Sema::BuildCXXTypeConstructExpr(TypeSourceInfo *TInfo,
   QualType Ty = TInfo->getType();
   SourceLocation TyBeginLoc = TInfo->getTypeLoc().getBeginLoc();
   SourceRange FullRange = SourceRange(TyBeginLoc, RParenOrBraceLoc);
+
+  // The array constructor of GLSL, T[n](elements): one element per argument.
+  if (getLangOpts().GLSL && !ListInitialization && Ty->isArrayType())
+    return GLSL().ActOnArrayConstructor(TInfo, LParenOrBraceLoc, Exprs,
+                                        RParenOrBraceLoc);
 
   InitializedEntity Entity =
       InitializedEntity::InitializeTemporary(Context, TInfo);

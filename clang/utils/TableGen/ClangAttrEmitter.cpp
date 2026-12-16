@@ -1879,6 +1879,11 @@ writePrettyPrintFunction(const Record &R,
     } else if (Variety == "HLSLAnnotation") {
       Prefix = ":";
       Suffix = "";
+    } else if (Variety == "GLSLAnnotation") {
+      // A keyword that qualifies a type, `uniform`, or an attribute of a
+      // scope of its own, `vk::binding`.
+      Prefix = "";
+      Suffix = "";
     } else {
       llvm_unreachable("Unknown attribute syntax variety!");
     }
@@ -4150,7 +4155,8 @@ void EmitClangAttrHasAttrImpl(const RecordKeeper &Records, raw_ostream &OS) {
   // Separate all of the attributes out into four group: generic, C++11, GNU,
   // and declspecs. Then generate a big switch statement for each of them.
   using PairTy = std::pair<const Record *, FlattenedSpelling>;
-  std::vector<PairTy> Declspec, Microsoft, GNU, Pragma, HLSLAnnotation;
+  std::vector<PairTy> Declspec, Microsoft, GNU, Pragma, HLSLAnnotation,
+      GLSLAnnotation;
   std::map<StringRef, std::vector<PairTy>> CXX, C23;
 
   // Walk over the list of all attributes, and split them out based on the
@@ -4172,6 +4178,8 @@ void EmitClangAttrHasAttrImpl(const RecordKeeper &Records, raw_ostream &OS) {
         Pragma.emplace_back(R, SI);
       else if (Variety == "HLSLAnnotation")
         HLSLAnnotation.emplace_back(R, SI);
+      else if (Variety == "GLSLAnnotation")
+        GLSLAnnotation.emplace_back(R, SI);
     }
   }
 
@@ -4192,6 +4200,9 @@ void EmitClangAttrHasAttrImpl(const RecordKeeper &Records, raw_ostream &OS) {
   OS << "case AttributeCommonInfo::Syntax::AS_HLSLAnnotation:\n";
   OS << "  return llvm::StringSwitch<int>(Name)\n";
   GenerateHasAttrSpellingStringSwitch(HLSLAnnotation, OS, "HLSLAnnotation");
+  OS << "case AttributeCommonInfo::Syntax::AS_GLSLAnnotation:\n";
+  OS << "  return llvm::StringSwitch<int>(Name)\n";
+  GenerateHasAttrSpellingStringSwitch(GLSLAnnotation, OS, "GLSLAnnotation");
   auto fn = [&OS](StringRef Spelling,
                   const std::map<StringRef, std::vector<PairTy>> &Map) {
     OS << "case AttributeCommonInfo::Syntax::AS_" << Spelling << ": {\n";
@@ -5272,7 +5283,7 @@ void EmitClangAttrParsedAttrKinds(const RecordKeeper &Records,
   emitSourceFileHeader("Attribute name matcher", OS, Records);
 
   std::vector<StringMatcher::StringPair> GNU, Declspec, Microsoft, CXX11,
-      Keywords, Pragma, C23, HLSLAnnotation;
+      Keywords, Pragma, C23, HLSLAnnotation, GLSLAnnotation;
   std::set<StringRef> Seen;
   for (const auto *A : Records.getAllDerivedDefinitions("Attr")) {
     const Record &Attr = *A;
@@ -5330,6 +5341,8 @@ void EmitClangAttrParsedAttrKinds(const RecordKeeper &Records,
           if (RawSpelling.compare(RawSpelling.lower()) != 0)
             PrintError(S.getSpellingRecord().getLoc(),
                        "HLSLAnnotation Attribute must be lower case.");
+        } else if (Variety == "GLSLAnnotation") {
+          Matches = &GLSLAnnotation;
         }
 
         assert(Matches && "Unsupported spelling variety found");
@@ -5368,6 +5381,8 @@ void EmitClangAttrParsedAttrKinds(const RecordKeeper &Records,
   StringMatcher("Name", Pragma, OS).Emit();
   OS << "  } else if (AttributeCommonInfo::AS_HLSLAnnotation == Syntax) {\n";
   StringMatcher("Name", HLSLAnnotation, OS).Emit();
+  OS << "  } else if (AttributeCommonInfo::AS_GLSLAnnotation == Syntax) {\n";
+  StringMatcher("Name", GLSLAnnotation, OS).Emit();
   OS << "  }\n";
   OS << "  return AttributeCommonInfo::UnknownAttribute;\n"
      << "}\n";
@@ -5511,6 +5526,7 @@ enum class SpellingKind : size_t {
   Keyword,
   Pragma,
   HLSLAnnotation,
+  GLSLAnnotation,
   NumSpellingKinds
 };
 static const size_t NumSpellingKinds = (size_t)SpellingKind::NumSpellingKinds;
@@ -5533,7 +5549,8 @@ public:
             .Case("Microsoft", SpellingKind::Microsoft)
             .Case("Keyword", SpellingKind::Keyword)
             .Case("Pragma", SpellingKind::Pragma)
-            .Case("HLSLAnnotation", SpellingKind::HLSLAnnotation);
+            .Case("HLSLAnnotation", SpellingKind::HLSLAnnotation)
+            .Case("GLSLAnnotation", SpellingKind::GLSLAnnotation);
     std::string Name;
     StringRef NameSpace = Spelling.nameSpace();
     if (!NameSpace.empty()) {

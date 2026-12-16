@@ -948,6 +948,16 @@ Parser::ParseCastExpression(CastParseKind ParseKind, bool isAddressOfOperand,
           return ParseCastExpression(ParseKind, isAddressOfOperand, NotCastExpr,
                                      CorrectionBehavior, isVectorLiteral,
                                      NotPrimaryExpression);
+      } else if (getLangOpts().GLSL && Next.is(tok::l_square) &&
+                 Actions.getTypeName(*Tok.getIdentifierInfo(),
+                                     Tok.getLocation(), getCurScope())) {
+        // An array constructor of GLSL, T[n](...): the name of the type is
+        // annotated as any other type name is.
+        if (TryAnnotateTypeOrScopeToken(isAddressOfOperand))
+          return ExprError();
+        return ParseCastExpression(ParseKind, isAddressOfOperand, NotCastExpr,
+                                   CorrectionBehavior, isVectorLiteral,
+                                   NotPrimaryExpression);
       }
     }
 
@@ -1400,6 +1410,11 @@ Parser::ParseCastExpression(CastParseKind ParseKind, bool isAddressOfOperand,
     DeclSpec DS(AttrFactory);
 
     ParseCXXSimpleTypeSpecifier(DS);
+
+    // The array constructor of GLSL: T[n](...), the brackets of the type
+    // before the parentheses of the elements.
+    if (getLangOpts().GLSL && Tok.is(tok::l_square))
+      return ParseGLSLArrayConstructor(DS);
 
     if (Tok.isNot(tok::l_paren) &&
         (!getLangOpts().CPlusPlus11 || Tok.isNot(tok::l_brace)))
@@ -1957,6 +1972,27 @@ Parser::ParsePostfixExpressionSuffix(ExprResult LHS) {
     }
     case tok::arrow:
     case tok::period: {
+      // GLSL: `base.length()` is how many components the base has. It looks
+      // like a method call, and is a postfix expression of its own.
+      if (getLangOpts().GLSL && Tok.is(tok::period) &&
+          NextToken().is(tok::identifier) &&
+          NextToken().getIdentifierInfo()->isStr("length") &&
+          PP.LookAhead(1).is(tok::l_paren) && !LHS.isInvalid()) {
+        SourceLocation DotLoc = ConsumeToken();
+        SourceLocation NameLoc = ConsumeToken(); // 'length'
+        BalancedDelimiterTracker T(*this, tok::l_paren);
+        T.consumeOpen();
+        if (!Tok.is(tok::r_paren)) {
+          Diag(Tok, diag::err_expected) << tok::r_paren;
+          T.skipToEnd();
+          break;
+        }
+        T.consumeClose();
+        LHS = Actions.GLSL().ActOnLengthCall(LHS.get(), DotLoc, NameLoc,
+                                             T.getCloseLocation());
+        break;
+      }
+
       // postfix-expression: p-e '->' template[opt] id-expression
       // postfix-expression: p-e '.' template[opt] id-expression
       tok::TokenKind OpKind = Tok.getKind();

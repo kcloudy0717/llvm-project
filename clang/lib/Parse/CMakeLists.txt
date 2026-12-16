@@ -14,6 +14,7 @@ add_clang_library(clangParse
   ParseDeclCXX.cpp
   ParseExpr.cpp
   ParseExprCXX.cpp
+  ParseGLSL.cpp
   ParseHLSL.cpp
   ParseHLSLRootSignature.cpp
   ParseInit.cpp

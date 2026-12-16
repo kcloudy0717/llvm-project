@@ -29,6 +29,7 @@
 #include "clang/Sema/Scope.h"
 #include "clang/Sema/SemaCUDA.h"
 #include "clang/Sema/SemaCodeCompletion.h"
+#include "clang/Sema/SemaGLSL.h"
 #include "clang/Sema/SemaObjC.h"
 #include "clang/Sema/SemaOpenMP.h"
 #include "llvm/ADT/ScopeExit.h"
@@ -3896,6 +3897,14 @@ void Parser::ParseDeclarationSpecifiers(
           continue;
       }
 
+      // GLSL: a name and a brace after a type qualifier is an interface
+      // block, a structure that is defined where it is declared.
+      if (getLangOpts().GLSL && SemaGLSL::hasQualifier(DS) &&
+          NextToken().is(tok::l_brace)) {
+        ParseGLSLBlock(DS, DS.getAttributes());
+        continue;
+      }
+
       // Check for need to substitute AltiVec keyword tokens.
       if (TryAltiVecToken(DS, Loc, PrevSpec, DiagID, isInvalid))
         break;
@@ -4625,6 +4634,12 @@ void Parser::ParseDeclarationSpecifiers(
                                  getLangOpts());
       break;
     case tok::kw_restrict:
+      // In GLSL it is a memory qualifier of a buffer, not a qualifier of a
+      // pointer. NOTE: ParseGLSLQualifiers will consume the qualifier token.
+      if (getLangOpts().GLSL) {
+        ParseGLSLQualifiers(DS.getAttributes());
+        continue;
+      }
       isInvalid = DS.SetTypeQual(DeclSpec::TQ_restrict, Loc, PrevSpec, DiagID,
                                  getLangOpts());
       break;
@@ -4757,22 +4772,58 @@ void Parser::ParseDeclarationSpecifiers(
       break;
     case tok::kw_coherent:
       // NOTE: ParseMetalCoherentQualifier will consume the qualifier token.
+      if (getLangOpts().GLSL) {
+        // NOTE: ParseGLSLQualifiers will consume the qualifier token.
+        ParseGLSLQualifiers(DS.getAttributes());
+        continue;
+      }
       ParseMetalCoherentQualifier(DS.getAttributes());
+      continue;
+    // GLSL: the type qualifiers that are its tokens alone are attributes of
+    // the declaration. NOTE: ParseGLSLQualifiers will consume the qualifier.
+    case tok::kw_layout:
+      ParseGLSLLayoutQualifier(DS.getAttributes());
+      continue;
+    case tok::kw_uniform:
+    case tok::kw_buffer:
+    case tok::kw_shared:
+    case tok::kw_smooth:
+    case tok::kw_flat:
+    case tok::kw_patch:
+    case tok::kw_readonly:
+    case tok::kw_writeonly:
+    case tok::kw_nontemporal:
+    case tok::kw_nonuniformEXT:
+    case tok::kw_nonuniformNV:
+    case tok::kw_subgroupuniformEXT:
+    case tok::kw_highp:
+    case tok::kw_mediump:
+    case tok::kw_lowp:
+    case tok::kw_invariant:
+    case tok::kw_precise:
+    case tok::kw_subroutine:
+      ParseGLSLQualifiers(DS.getAttributes());
       continue;
     case tok::kw_row_major:
     case tok::kw_column_major:
     case tok::kw_nointerpolation:
     case tok::kw_linear:
+    case tok::kw_center:
+    case tok::kw_groupshared:
+      // NOTE: ParseHLSLQualifiers will consume the qualifier token.
+      ParseHLSLQualifiers(DS.getAttributes());
+      continue;
     case tok::kw_centroid:
     case tok::kw_noperspective:
     case tok::kw_sample:
-    case tok::kw_center:
-    case tok::kw_groupshared:
     case tok::kw_in:
     case tok::kw_inout:
     case tok::kw_out:
-      // NOTE: ParseHLSLQualifiers will consume the qualifier token.
-      ParseHLSLQualifiers(DS.getAttributes());
+      // Tokens of HLSL and of GLSL alike; the qualifier is the language's.
+      if (getLangOpts().GLSL)
+        ParseGLSLQualifiers(DS.getAttributes());
+      else
+        ParseHLSLQualifiers(DS.getAttributes());
       continue;
 
 #define HLSL_INTANGIBLE_TYPE(Name, Id, SingletonId)                            \
@@ -5795,7 +5846,9 @@ bool Parser::isKnownToBeTypeSpecifier(const Token &Tok) const {
 
 bool Parser::isTypeSpecifierQualifier(const Token &Tok) {
   switch (Tok.getKind()) {
-  default: return false;
+  default:
+    // Every type qualifier of GLSL qualifies the type that follows it.
+    return getLangOpts().GLSL && isGLSLQualifier(Tok.getKind());
 
   case tok::identifier:   // foo::bar
     if (TryAltiVecVectorToken())
@@ -5996,7 +6049,9 @@ bool Parser::isDeclarationSpecifier(
     ImplicitTypenameContext AllowImplicitTypename,
     bool DisambiguatingWithExpression) {
   switch (Tok.getKind()) {
-  default: return false;
+  default:
+    // Every type qualifier of GLSL is one.
+    return getLangOpts().GLSL && isGLSLQualifier(Tok.getKind());
 
   // OpenCL 2.0 and later define this keyword.
   case tok::kw_pipe:

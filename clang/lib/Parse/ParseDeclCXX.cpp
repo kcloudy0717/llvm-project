@@ -4603,14 +4603,19 @@ bool Parser::ParseCXX11AttributeArgs(
     return true;
   }
 
-  // The attributes of Metal are taken as they are written: their arguments
-  // are the business of the Metal toolchain, so the tokens are skipped
+  // The attributes of Metal and GLSL are taken as they are written: their
+  // arguments are the business of the toolchain, so the tokens are skipped
   // unread, balanced, and nothing is diagnosed about them.
-  if (LO.Metal && !ScopeName) {
+  if (!ScopeName && (LO.Metal || LO.GLSL)) {
     switch (ParsedAttr::getParsedKind(AttrName, nullptr,
                                       AttributeCommonInfo::AS_CXX11)) {
     case ParsedAttr::AT_MetalAttribute:
-    case ParsedAttr::AT_MetalFunctionGroups: {
+    case ParsedAttr::AT_MetalFunctionGroups:
+      if (!LO.Metal)
+        break;
+      [[fallthrough]];
+    case ParsedAttr::AT_GLSLControlFlow:
+    case ParsedAttr::AT_GLSLInline: {
       BalancedDelimiterTracker T(*this, tok::l_paren);
       T.consumeOpen();
       // The closing parenthesis stays for consumeClose().

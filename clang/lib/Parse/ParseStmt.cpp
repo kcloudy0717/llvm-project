@@ -209,6 +209,12 @@ Retry:
     // in C++, we always allow a declaration, but in C we need to check whether
     // we're in a statement context that allows declarations. e.g., in C, the
     // following is invalid: if (1) int x;
+    if (getLangOpts().GLSL && Tok.is(tok::kw_precision)) {
+      // The default precision of a type is set by a declaration of nothing.
+      SourceLocation DeclStart = Tok.getLocation();
+      Decl *D = ParseGLSLPrecisionStatement();
+      return Actions.ActOnDeclStmt(Actions.ConvertDeclToDeclGroup(D), DeclStart,
+                                   PrevTokLocation);
     }
     if ((getLangOpts().CPlusPlus || getLangOpts().MicrosoftExt ||
          (StmtCtx & ParsedStmtContext::AllowDeclarationsInC) !=

@@ -14799,4 +14799,12 @@ def err_metal_register
 // GLSL, in the words glslang has for them.
 def err_glsl_logical_xor_operands : Error<
     "'^^' : wrong operand types: no operation '^^' exists that takes a left-hand operand of type %0 and a right operand of type %1 (or there is no acceptable conversion)">;
+def err_glsl_qualified_undeclared : Error<"%0 : identifier not previously declared">;
+def err_glsl_length_unsized : Error<
+    "'length' : array must be declared with a size before using this method">;
+def err_glsl_length_type : Error<"'length' : does not operate on this type: %0">;
+def err_glsl_array_constructor_count : Error<
+    "'constructor' : array constructor needs one argument per array element: the array has %0 element%select{|s}1, and the constructor %2 argument%select{|s}3">;
+def err_glsl_array_constructor_unsized_empty : Error<
+    "'constructor' : array constructor must have at least one argument">;
 } // end of sema component.

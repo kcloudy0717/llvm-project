@@ -1301,6 +1301,27 @@ Parser::isCXXDeclarationSpecifier(ImplicitTypenameContext AllowImplicitTypename,
   case tok::kw___metal_generic:
   case tok::kw_coherent:
 
+    // GLSL type qualifiers
+  case tok::kw_layout:
+  case tok::kw_uniform:
+  case tok::kw_buffer:
+  case tok::kw_shared:
+  case tok::kw_smooth:
+  case tok::kw_flat:
+  case tok::kw_patch:
+  case tok::kw_readonly:
+  case tok::kw_writeonly:
+  case tok::kw_nontemporal:
+  case tok::kw_nonuniformEXT:
+  case tok::kw_nonuniformNV:
+  case tok::kw_subgroupuniformEXT:
+  case tok::kw_highp:
+  case tok::kw_mediump:
+  case tok::kw_lowp:
+  case tok::kw_invariant:
+  case tok::kw_precise:
+  case tok::kw_subroutine:
+
     // HLSL interpolation and address space qualifiers
   case tok::kw_nointerpolation:
   case tok::kw_linear:

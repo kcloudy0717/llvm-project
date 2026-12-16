@@ -5330,6 +5330,39 @@ private:
 
   ///@}
 
+  /// GLSL-specific parsing support.
+  ///
+  /// The type qualifiers of GLSL are attributes of the declaration they are
+  /// written on, and `layout(...)` is one that takes a list.
+
+  /// Whether \p Kind is the keyword of a type qualifier of GLSL.
+  static bool isGLSLQualifier(tok::TokenKind Kind);
+
+  /// The qualifier the current token is: `uniform`, `flat`, `highp`,
+  /// `subroutine`, .... Consumes the token. `subroutine` and `layout` take what
+  /// follows in parentheses.
+  void ParseGLSLQualifiers(ParsedAttributes &Attrs);
+  void ParseGLSLLayoutQualifier(ParsedAttributes &Attrs);
+  ExprResult ParseGLSLLayoutQualifier();
+
+  /// `Name { members } instance;`: an interface block is a structure that is
+  /// defined where it is declared, and the type of \p DS is made the structure,
+  /// so that the instance is the declarator of the declaration.
+  void ParseGLSLBlock(DeclSpec &DS, ParsedAttributes &Attrs);
+
+  /// `precision highp float;`, which sets the default precision of a type.
+  Decl *ParseGLSLPrecisionStatement();
+
+  /// `invariant gl_Position, gl_PointSize;`: the qualifiers written before are
+  /// applied to the variables named. Whether what comes is that, and the
+  /// statement.
+  bool isGLSLQualifiedIdentifiers();
+  Decl *ParseGLSLQualifiedIdentifiers();
+
+  /// `T[n](elements)`, the array constructor of GLSL: \p DS is the element
+  /// type as far as it is read, and the brackets of the array come next.
+  ExprResult ParseGLSLArrayConstructor(const DeclSpec &DS);
+
   //
   //
   // -------------------------------------------------------------------------

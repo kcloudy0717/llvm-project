@@ -26,6 +26,7 @@
 #include "clang/Sema/ParsedTemplate.h"
 #include "clang/Sema/Scope.h"
 #include "clang/Sema/SemaCodeCompletion.h"
+#include "clang/Sema/SemaGLSL.h"
 #include "llvm/ADT/STLForwardCompat.h"
 #include "llvm/Support/Path.h"
 #include "llvm/Support/TimeProfiler.h"
@@ -937,6 +938,15 @@ Parser::ParseExternalDeclaration(ParsedAttributes &Attrs,
     }
     goto dont_know;
 
+  case tok::kw_precision:
+    // GLSL: the default precision of a type is set by a declaration of nothing.
+    if (getLangOpts().GLSL) {
+      ProhibitAttributes(Attrs);
+      SingleDecl = ParseGLSLPrecisionStatement();
+      break;
+    }
+    goto dont_know;
+
   case tok::kw_static:
     // Parse (then ignore) 'static' prior to a template instantiation. This is
     // a GCC extension that we intentionally do not support.
@@ -1002,6 +1012,12 @@ Parser::ParseExternalDeclaration(ParsedAttributes &Attrs,
     if (Tok.isEditorPlaceholder()) {
       ConsumeToken();
       return nullptr;
+    }
+    // GLSL: `invariant gl_Position, gl_PointSize;` applies the qualifiers to
+    // the variables named.
+    if (getLangOpts().GLSL && isGLSLQualifiedIdentifiers()) {
+      ProhibitAttributes(Attrs);
+      return Actions.ConvertDeclToDeclGroup(ParseGLSLQualifiedIdentifiers());
     }
     if (getLangOpts().IncrementalExtensions &&
         !isDeclarationStatement(/*DisambiguatingWithExpression=*/true))

@@ -59,6 +59,10 @@ public:
     /// <vardecl> : <annotation>
     AS_HLSLAnnotation,
 
+    /// A type qualifier of GLSL written as a keyword, `uniform`, or an
+    /// attribute of a scope of the language's own, `[[vk::binding]]`.
+    AS_GLSLAnnotation,
+
     /// The attibute has no source code manifestation and is only created
     /// implicitly.
     AS_Implicit
@@ -133,6 +137,7 @@ public:
     static Form Pragma() { return AS_Pragma; }
     static Form ContextSensitiveKeyword() { return AS_ContextSensitiveKeyword; }
     static Form HLSLAnnotation() { return AS_HLSLAnnotation; }
+    static Form GLSLAnnotation() { return AS_GLSLAnnotation; }
     static Form Implicit() { return AS_Implicit; }
 
   private:

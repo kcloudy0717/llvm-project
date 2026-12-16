@@ -409,6 +409,11 @@ class ClangGCC<string name, bit allowInC = 1, int version = 1>
 // HLSL Annotation spellings
 class HLSLAnnotation<string name> : Spelling<name, "HLSLAnnotation">;
 
+// GLSL Annotation spellings: a type qualifier written as a keyword, `uniform`,
+// or an attribute of a scope of the language's own, `[[vk::binding]]`, whose
+// spelling is the scope and the name joined by an underscore.
+class GLSLAnnotation<string name> : Spelling<name, "GLSLAnnotation">;
+
 class Accessor<string name, list<Spelling> spellings> {
   string Name = name;
   list<Spelling> Spellings = spellings;
@@ -452,6 +457,7 @@ def ObjCNonFragileRuntime
 
 def HLSL : LangOpt<"HLSL">;
 def Metal : LangOpt<"Metal">;
+def GLSL : LangOpt<"GLSL">;
 
 // Language option for CMSE extensions
 def Cmse : LangOpt<"Cmse">;
@@ -5895,5 +5901,172 @@ def MetalAttribute : Attr {
 def MetalFunctionGroups : StmtAttr {
   let Spellings = [CXX11<"", "function_groups", 201103>];
   let LangOpts = [Metal];
+  let Documentation = [Undocumented];
+}
+
+// GLSL.
+
+// The type qualifiers of GLSL are attributes of the declaration they are
+// written on, each under its keyword. Which one is written is the argument of
+// the attribute, taken from the spelling.
+
+// Where a variable or a block lives: `uniform`, `buffer`, `shared`, and the
+// `in`, `out` and `inout` of a variable at file scope or of a parameter.
+def GLSLStorage : InheritableAttr {
+  let Spellings = [GLSLAnnotation<"uniform">, GLSLAnnotation<"buffer">,
+                   GLSLAnnotation<"shared">, GLSLAnnotation<"in">,
+                   GLSLAnnotation<"out">, GLSLAnnotation<"inout">];
+  let Args = [EnumArgument<"Storage", "StorageType", /*is_string=*/false,
+              ["uniform", "buffer", "shared", "in", "out", "inout"],
+              ["Uniform", "Buffer", "Shared", "In", "Out", "InOut"], 0, 1>];
+  let Accessors = [Accessor<"isUniform", [GLSLAnnotation<"uniform">]>,
+                   Accessor<"isBuffer", [GLSLAnnotation<"buffer">]>,
+                   Accessor<"isShared", [GLSLAnnotation<"shared">]>,
+                   Accessor<"isIn", [GLSLAnnotation<"in">]>,
+                   Accessor<"isOut", [GLSLAnnotation<"out">]>,
+                   Accessor<"isInout", [GLSLAnnotation<"inout">]>];
+  let LangOpts = [GLSL];
+  let SimpleHandler = 1;
+  let Documentation = [Undocumented];
+}
+
+// How an output of a shader is interpolated: `smooth`, `flat`, or
+// `noperspective`.
+def GLSLInterpolation : InheritableAttr {
+  let Spellings = [GLSLAnnotation<"smooth">, GLSLAnnotation<"flat">,
+                   GLSLAnnotation<"noperspective">];
+  let Args = [EnumArgument<"Interpolation", "InterpolationType", /*is_string=*/false,
+              ["smooth", "flat", "noperspective"],
+              ["Smooth", "Flat", "NoPerspective"], 0, 1>];
+  let Accessors = [Accessor<"isSmooth", [GLSLAnnotation<"smooth">]>,
+                   Accessor<"isFlat", [GLSLAnnotation<"flat">]>,
+                   Accessor<"isNoperspective", [GLSLAnnotation<"noperspective">]>];
+  let LangOpts = [GLSL];
+  let SimpleHandler = 1;
+  let Documentation = [Undocumented];
+}
+
+// The auxiliary qualifiers of an input or an output: `centroid`, `sample`,
+// and the `patch` of a tessellation shader.
+def GLSLAuxiliary : InheritableAttr {
+  let Spellings = [GLSLAnnotation<"centroid">, GLSLAnnotation<"sample">,
+                   GLSLAnnotation<"patch">];
+  let Args = [EnumArgument<"Auxiliary", "AuxiliaryType", /*is_string=*/false,
+              ["centroid", "sample", "patch"],
+              ["Centroid", "Sample", "Patch"], 0, 1>];
+  let Accessors = [Accessor<"isCentroid", [GLSLAnnotation<"centroid">]>,
+                   Accessor<"isSample", [GLSLAnnotation<"sample">]>,
+                   Accessor<"isPatch", [GLSLAnnotation<"patch">]>];
+  let LangOpts = [GLSL];
+  let SimpleHandler = 1;
+  let Documentation = [Undocumented];
+}
+
+// The memory qualifiers of a buffer: `coherent`, `restrict`, `readonly`,
+// `writeonly`, the `nontemporal` of GL_EXT_nontemporal_keyword, and
+// `nonuniformEXT` and `subgroupuniformEXT`. `volatile` is the type qualifier
+// of C++.
+def GLSLMemory : InheritableAttr {
+  let Spellings = [GLSLAnnotation<"coherent">, GLSLAnnotation<"restrict">,
+                   GLSLAnnotation<"readonly">, GLSLAnnotation<"writeonly">,
+                   GLSLAnnotation<"nontemporal">,
+                   GLSLAnnotation<"nonuniformEXT">, GLSLAnnotation<"nonuniformNV">,
+                   GLSLAnnotation<"subgroupuniformEXT">];
+  let Args = [EnumArgument<"Memory", "MemoryType", /*is_string=*/false,
+              ["coherent", "restrict", "readonly", "writeonly", "nontemporal",
+               "nonuniformEXT", "nonuniformNV", "subgroupuniformEXT"],
+              ["Coherent", "Restrict", "ReadOnly", "WriteOnly", "NonTemporal",
+               "NonuniformEXT", "NonuniformNV", "SubgroupuniformEXT"], 0, 1>];
+  let Accessors = [Accessor<"isCoherent", [GLSLAnnotation<"coherent">]>,
+                   Accessor<"isRestrict", [GLSLAnnotation<"restrict">]>,
+                   Accessor<"isReadonly", [GLSLAnnotation<"readonly">]>,
+                   Accessor<"isWriteonly", [GLSLAnnotation<"writeonly">]>,
+                   Accessor<"isNontemporal", [GLSLAnnotation<"nontemporal">]>,
+                   Accessor<"isNonuniform", [GLSLAnnotation<"nonuniformEXT">,
+                                             GLSLAnnotation<"nonuniformNV">]>,
+                   Accessor<"isSubgroupuniformEXT",
+                            [GLSLAnnotation<"subgroupuniformEXT">]>];
+  let LangOpts = [GLSL];
+  let SimpleHandler = 1;
+  let Documentation = [Undocumented];
+}
+
+// The precision qualifier of a type: `highp`, `mediump`, or `lowp`.
+def GLSLPrecision : InheritableAttr {
+  let Spellings = [GLSLAnnotation<"highp">, GLSLAnnotation<"mediump">,
+                   GLSLAnnotation<"lowp">];
+  let Args = [EnumArgument<"Precision", "PrecisionType", /*is_string=*/false,
+              ["highp", "mediump", "lowp"],
+              ["Highp", "Mediump", "Lowp"], 0, 1>];
+  let Accessors = [Accessor<"isHighp", [GLSLAnnotation<"highp">]>,
+                   Accessor<"isMediump", [GLSLAnnotation<"mediump">]>,
+                   Accessor<"isLowp", [GLSLAnnotation<"lowp">]>];
+  let LangOpts = [GLSL];
+  let SimpleHandler = 1;
+  let Documentation = [Undocumented];
+}
+
+def GLSLInvariant : InheritableAttr {
+  let Spellings = [GLSLAnnotation<"invariant">];
+  let LangOpts = [GLSL];
+  let SimpleHandler = 1;
+  let Documentation = [Undocumented];
+}
+
+def GLSLPrecise : InheritableAttr {
+  let Spellings = [GLSLAnnotation<"precise">];
+  let LangOpts = [GLSL];
+  let SimpleHandler = 1;
+  let Documentation = [Undocumented];
+}
+
+// `subroutine`, naming the types of the subroutines: subroutine(T1, T2).
+def GLSLSubroutine : InheritableAttr {
+  let Spellings = [GLSLAnnotation<"subroutine">];
+  let Args = [VariadicIdentifierArgument<"Types">];
+  let LangOpts = [GLSL];
+  let Documentation = [Undocumented];
+}
+
+// layout(id, id = constant, ...). Each qualifier is one expression: the
+// identifier of one without a value, and an assignment of the constant to the
+// identifier of one with.
+def GLSLLayout : InheritableAttr {
+  let Spellings = [GLSLAnnotation<"layout">];
+  let Args = [VariadicExprArgument<"Qualifiers">];
+  let LangOpts = [GLSL];
+  let Documentation = [Undocumented];
+}
+
+// The attributes in double brackets, taken as they are written: what they say
+// is a hint to the generator of the SPIR-V, so their arguments are skipped
+// unread. The ones of a selection, a switch or a loop are statement
+// attributes, and are written on a function as well.
+def GLSLControlFlow : StmtAttr {
+  let Spellings = [CXX11<"", "unroll", 201103>,
+                   CXX11<"", "dont_unroll", 201103>,
+                   CXX11<"", "loop", 201103>,
+                   CXX11<"", "dependency_infinite", 201103>,
+                   CXX11<"", "dependency_length", 201103>,
+                   CXX11<"", "min_iterations", 201103>,
+                   CXX11<"", "max_iterations", 201103>,
+                   CXX11<"", "iteration_multiple", 201103>,
+                   CXX11<"", "peel_count", 201103>,
+                   CXX11<"", "partial_count", 201103>,
+                   CXX11<"", "flatten", 201103>,
+                   CXX11<"", "dont_flatten", 201103>,
+                   CXX11<"", "branch", 201103>,
+                   CXX11<"", "subgroup_uniform_control_flow", 201103>,
+                   CXX11<"", "maximally_reconverges", 201103>];
+  let LangOpts = [GLSL];
+  let SimpleHandler = 1;
+  let Documentation = [Undocumented];
+}
+
+// `[[inline]]`, the counterpart of `[[noinline]]`, which is clang's own.
+def GLSLInline : Attr {
+  let Spellings = [CXX11<"", "inline", 201103>];
+  let LangOpts = [GLSL];
+  let SimpleHandler = 1;
   let Documentation = [Undocumented];
 }

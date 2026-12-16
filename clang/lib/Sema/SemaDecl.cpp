@@ -50,6 +50,7 @@
 #include "clang/Sema/SemaARM.h"
 #include "clang/Sema/SemaBPF.h"
 #include "clang/Sema/SemaCUDA.h"
+#include "clang/Sema/SemaGLSL.h"
 #include "clang/Sema/SemaHLSL.h"
 #include "clang/Sema/SemaHexagon.h"
 #include "clang/Sema/SemaInternal.h"
@@ -5476,6 +5477,23 @@ Decl *Sema::ParsedFreeStandingDeclSpec(Scope *S, AccessSpecifier AS,
       }
 
       DeclaresAnything = false;
+    }
+  }
+
+  // GLSL: a declaration that is only qualifiers, `layout(std140) uniform;` or
+  // `layout(location = 3) in vec4;`, says what every one of its kind that
+  // follows takes for granted. It declares nothing, and is kept for what is
+  // written on it.
+  if (getLangOpts().GLSL && SemaGLSL::hasQualifier(DS)) {
+    if (Tag) {
+      if (!Tag->isInvalidDecl())
+        GLSL().ActOnBlockWithoutInstance(S, cast<RecordDecl>(Tag),
+                                         DS.getBeginLoc());
+    } else {
+      Decl *D = EmptyDecl::Create(Context, CurContext, DS.getBeginLoc());
+      ProcessDeclAttributeList(S, D, DS.getAttributes());
+      CurContext->addDecl(D);
+      return D;
     }
   }
 

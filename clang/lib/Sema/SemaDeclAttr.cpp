@@ -48,6 +48,7 @@
 #include "clang/Sema/SemaAVR.h"
 #include "clang/Sema/SemaBPF.h"
 #include "clang/Sema/SemaCUDA.h"
+#include "clang/Sema/SemaGLSL.h"
 #include "clang/Sema/SemaHLSL.h"
 #include "clang/Sema/SemaHexagon.h"
 #include "clang/Sema/SemaInternal.h"
@@ -7733,6 +7734,22 @@ ProcessDeclAttribute(Sema &S, Decl *D, const ParsedAttr &AL,
   if (AL.getKind() == ParsedAttr::AT_MetalFunctionGroups) {
     D->addAttr(::new (S.getASTContext())
                    MetalFunctionGroupsAttr(S.getASTContext(), AL));
+    return;
+  }
+
+  // The control-flow attributes of GLSL are statement attributes that are
+  // written on a function as well.
+  if (AL.getKind() == ParsedAttr::AT_GLSLControlFlow) {
+    D->addAttr(::new (S.getASTContext())
+                   GLSLControlFlowAttr(S.getASTContext(), AL));
+    return;
+  }
+
+  // The qualifiers of GLSL that take a list, `layout(...)` and
+  // `subroutine(...)`, are made from the list the parser gathered.
+  if (AL.getKind() == ParsedAttr::AT_GLSLLayout ||
+      AL.getKind() == ParsedAttr::AT_GLSLSubroutine) {
+    S.GLSL().handleListQualifier(D, AL);
     return;
   }
 

@@ -34,6 +34,7 @@
 #include "clang/Sema/Scope.h"
 #include "clang/Sema/SemaCUDA.h"
 #include "clang/Sema/SemaCodeCompletion.h"
+#include "clang/Sema/SemaGLSL.h"
 #include "clang/Sema/SemaObjC.h"
 #include "clang/Sema/SemaOpenACC.h"
 #include "clang/Sema/SemaOpenMP.h"
@@ -332,6 +333,22 @@ Parser::ParseRHSOfBinaryExpression(ExprResult LHS, prec::Level MinPrec) {
     // Consume the operator, saving the operator token for error reporting.
     Token OpToken = Tok;
     ConsumeToken();
+
+    // GLSL's `^^` is the logical exclusive or, of a precedence between `&&` and
+    // `||`, which have no level of precedence between them: its right operand
+    // is a logical-and-expression.
+    if (OpToken.is(tok::caretcaret) && getLangOpts().GLSL) {
+      ExprResult RHS = ParseCastExpression(CastParseKind::AnyCastExpr);
+      if (RHS.isInvalid())
+        return ExprError();
+      RHS = ParseRHSOfBinaryExpression(RHS, prec::LogicalAnd);
+      LHS = Actions.GLSL().BuildLogicalXor(OpToken.getLocation(), LHS, RHS);
+      if (LHS.isInvalid())
+        return ExprError();
+      NextTokPrec = getBinOpPrecedence(Tok.getKind(), GreaterThanIsOperator,
+                                       getLangOpts().CPlusPlus11);
+      continue;
+    }
 
     // The reflection operator is not valid here (i.e., in the place of the
     // operator token in a binary expression), so if reflection and blocks are
@@ -1383,6 +1400,7 @@ Parser::ParseCastExpression(CastParseKind ParseKind, bool isAddressOfOperand,
     DeclSpec DS(AttrFactory);
 
     ParseCXXSimpleTypeSpecifier(DS);
+
     if (Tok.isNot(tok::l_paren) &&
         (!getLangOpts().CPlusPlus11 || Tok.isNot(tok::l_brace)))
       return ExprError(Diag(Tok, diag::err_expected_lparen_after_type)

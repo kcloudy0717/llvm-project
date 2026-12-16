@@ -590,6 +590,7 @@ namespace clang {
     ExpectedStmt VisitGCCAsmStmt(GCCAsmStmt *S);
     ExpectedStmt VisitDeclStmt(DeclStmt *S);
     ExpectedStmt VisitNullStmt(NullStmt *S);
+    ExpectedStmt VisitDiscardStmt(DiscardStmt *S);
     ExpectedStmt VisitCompoundStmt(CompoundStmt *S);
     ExpectedStmt VisitCaseStmt(CaseStmt *S);
     ExpectedStmt VisitDefaultStmt(DefaultStmt *S);
@@ -7170,6 +7171,14 @@ ExpectedStmt ASTNodeImporter::VisitNullStmt(NullStmt *S) {
     return ToSemiLocOrErr.takeError();
   return new (Importer.getToContext()) NullStmt(
       *ToSemiLocOrErr, S->hasLeadingEmptyMacro());
+}
+
+ExpectedStmt ASTNodeImporter::VisitDiscardStmt(DiscardStmt *S) {
+  ExpectedSLoc ToDiscardLocOrErr = import(S->getDiscardLoc());
+  if (!ToDiscardLocOrErr)
+    return ToDiscardLocOrErr.takeError();
+  return new (Importer.getToContext())
+      DiscardStmt(S->getKind(), *ToDiscardLocOrErr);
 }
 
 ExpectedStmt ASTNodeImporter::VisitCompoundStmt(CompoundStmt *S) {

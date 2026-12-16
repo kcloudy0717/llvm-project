@@ -237,6 +237,23 @@ static unsigned standardReservingForMetal(StringRef Keyword, bool IOS) {
       .Default(0);
 }
 
+/// The version of GLSL that first reserved \p Keyword, for the words that only
+/// a later version reserved; the keywords that every version of Vulkan has
+/// answer 0. The versions of OpenGL ES are all later than any of these.
+static unsigned versionReservingForGLSL(StringRef Keyword) {
+  return llvm::StringSwitch<unsigned>(Keyword)
+      .Case("buffer", 430)
+      .Case("coherent", 420)
+      .Case("restrict", 420)
+      .Case("readonly", 420)
+      .Case("writeonly", 420)
+      .Case("patch", 400)
+      .Case("precise", 400)
+      .Case("sample", 400)
+      .Case("subroutine", 400)
+      .Default(0);
+}
+
 /// AddKeyword - This method is used to associate a token ID with specific
 /// identifiers because they are language keywords.  This causes the lexer to
 /// automatically map matching identifiers to specialized token codes.
@@ -244,10 +261,17 @@ static void AddKeyword(StringRef Keyword, tok::TokenKind TokenCode,
                        uint64_t Flags, const LangOptions &LangOpts,
                        IdentifierTable &Table) {
   // A word that only a later standard of Metal reserved is an identifier
-  // before that standard.
-  if (LangOpts.Metal && Flags == KEYMETAL) {
+  // before that standard. `coherent` is a word of GLSL too, which is never
+  // Metal at the same time.
+  if (LangOpts.Metal && (Flags & ~KEYGLSL) == KEYMETAL) {
     unsigned Reserved = standardReservingForMetal(Keyword, LangOpts.MetalIOS);
     if (Reserved && static_cast<unsigned>(LangOpts.getMetalVersion()) < Reserved)
+      return;
+  }
+  // A word that a later version of GLSL reserved is an identifier before it.
+  if (LangOpts.GLSL && !LangOpts.GLSLES && (Flags & KEYGLSL)) {
+    unsigned Reserved = versionReservingForGLSL(Keyword);
+    if (Reserved && static_cast<unsigned>(LangOpts.getGLSLVersion()) < Reserved)
       return;
   }
 
@@ -484,6 +508,7 @@ tok::PPKeywordKind IdentifierInfo::getPPKeywordID() const {
   CASE( 7, 'i', 'c', include);
   CASE( 7, 'v', 'r', version);
   CASE( 7, 'w', 'r', warning);
+  CASE( 9, 'e', 't', extension);
 
   CASE( 8, 'e', 'i', elifndef);
   CASE( 8, 'u', 'a', unassert);

@@ -130,9 +130,10 @@ enum class InterestingIdentifier {
 class alignas(IdentifierInfoAlignment) IdentifierInfo {
   friend class IdentifierTable;
 
-  // Front-end token ID or tok::identifier.
+  // Front-end token ID or tok::identifier. Ten bits: the tokens of every
+  // language together are more than nine hold.
   LLVM_PREFERRED_TYPE(tok::TokenKind)
-  unsigned TokenID : 9;
+  unsigned TokenID : 10;
 
   LLVM_PREFERRED_TYPE(InterestingIdentifier)
   unsigned InterestingIdentifierID : InterestingIdentifierBits;
@@ -217,7 +218,7 @@ class alignas(IdentifierInfoAlignment) IdentifierInfo {
   LLVM_PREFERRED_TYPE(bool)
   unsigned IsKeywordInCpp : 1;
 
-  // 21 bits left in a 64-bit word.
+  // 20 bits left in a 64-bit word.
 
   // Managed by the language front-end.
   void *FETokenInfo = nullptr;

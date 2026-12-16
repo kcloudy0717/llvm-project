@@ -6161,6 +6161,10 @@ static EvalStmtResult EvaluateStmt(StmtResult &Result, EvalInfo &Info,
   case Stmt::NullStmtClass:
     return ESR_Succeeded;
 
+  case Stmt::DiscardStmtClass:
+    Info.FFDiag(S->getBeginLoc(), diag::note_invalid_subexpr_in_const_expr);
+    return ESR_Failed;
+
   case Stmt::DeclStmtClass: {
     const DeclStmt *DS = cast<DeclStmt>(S);
     for (const auto *D : DS->decls()) {

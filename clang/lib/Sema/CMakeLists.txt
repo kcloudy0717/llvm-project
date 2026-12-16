@@ -61,6 +61,7 @@ add_clang_library(clangSema
   SemaFixItUtils.cpp
   SemaFunctionEffects.cpp
   SemaHLSL.cpp
+  SemaGLSL.cpp
   SemaHexagon.cpp
   SemaInit.cpp
   SemaLambda.cpp

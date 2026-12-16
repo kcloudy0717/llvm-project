@@ -260,6 +260,11 @@ void StmtProfiler::VisitNullStmt(const NullStmt *S) {
   VisitStmt(S);
 }
 
+void StmtProfiler::VisitDiscardStmt(const DiscardStmt *S) {
+  VisitStmt(S);
+  ID.AddInteger(llvm::to_underlying(S->getKind()));
+}
+
 void StmtProfiler::VisitCompoundStmt(const CompoundStmt *S) {
   VisitStmt(S);
 }

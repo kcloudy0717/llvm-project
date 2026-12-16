@@ -23,6 +23,7 @@
 #include "clang/Basic/SourceLocation.h"
 #include "clang/Basic/SourceManager.h"
 #include "clang/Basic/TokenKinds.h"
+#include "clang/Lex/GLSLExtensions.h"
 #include "clang/Lex/HeaderSearch.h"
 #include "clang/Lex/Lexer.h"
 #include "clang/Lex/MacroInfo.h"
@@ -310,6 +311,24 @@ class Preprocessor {
   /// True while `#pragma METAL internals : enable` is in effect: the headers
   /// of Metal write forms of the language that a program may not.
   bool MetalInternals : 1;
+
+  /// `#extension all : warn` was written, and `#extension all : disable`: what
+  /// the first says of an extension that is used is a warning, and the second
+  /// turns every extension of GLSL off.
+  bool GLSL_WarnOnEveryExtension : 1;
+  bool GLSL_NoExtension : 1;
+
+  /// What `#extension` said of the extensions of GLSL, in the order the
+  /// directives were written: the extension, and whether it was enabled or
+  /// required rather than disabled. What was said last of an extension is what
+  /// holds.
+  llvm::SmallVector<std::pair<GLSLExtension, bool>, 4> GLSL_Extensions;
+
+  /// The stage and the location of the first `#pragma shader_stage()` of the
+  /// shader.
+  LangOptions::GLSLShaderStage GLSL_StageOfPragma =
+      LangOptions::GLSL_StageUnset;
+  SourceLocation GLSL_StagePragmaLoc;
 
   /// True if the current build action is a preprocessing action.
   bool PreprocessedOutput : 1;
@@ -1351,6 +1370,29 @@ public:
 
   void setMetalInternals(bool Enabled) { MetalInternals = Enabled; }
   bool getMetalInternals() const { return MetalInternals; }
+
+  /// Whether the extension \p Extension of GLSL is enabled or required here:
+  /// `#extension` said so of it, and `#extension all : disable` did not come
+  /// after that.
+  bool isGLSLExtensionEnabled(GLSLExtension Extension) const;
+
+  /// What the shader says of an extension it uses that is not enabled: whether
+  /// `#extension all : warn` asks for a warning about it.
+  bool warnOnGLSLExtensionNotEnabled() const {
+    return GLSL_WarnOnEveryExtension;
+  }
+
+  /// The stage and the location of the first `#pragma shader_stage()` of the
+  /// shader; GLSL_StageUnset and no location before one.
+  std::pair<LangOptions::GLSLShaderStage, SourceLocation>
+  getGLSLShaderStagePragma() const {
+    return {GLSL_StageOfPragma, GLSL_StagePragmaLoc};
+  }
+  void setGLSLShaderStagePragma(LangOptions::GLSLShaderStage Stage,
+                                SourceLocation Loc) {
+    GLSL_StageOfPragma = Stage;
+    GLSL_StagePragmaLoc = Loc;
+  }
 
   void SetSuppressIncludeNotFoundError(bool Suppress) {
     SuppressIncludeNotFoundError = Suppress;
@@ -2925,6 +2967,9 @@ private:
   void HandleMacroPublicDirective(Token &Tok);
   void HandleMacroPrivateDirective();
   void HandleVersionDirective(SourceLocation Loc);
+
+  /// Handle #extension: `#extension extension_name : behavior`.
+  void HandleExtensionDirective(SourceLocation Loc);
 
   /// An additional notification that can be produced by a header inclusion or
   /// import to tell the parser what happened.

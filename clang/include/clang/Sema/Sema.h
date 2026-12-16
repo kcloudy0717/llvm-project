@@ -166,6 +166,7 @@ class SemaBPF;
 class SemaCodeCompletion;
 class SemaCUDA;
 class SemaDirectX;
+class SemaGLSL;
 class SemaHLSL;
 class SemaMetal;
 class SemaHexagon;
@@ -1537,6 +1538,11 @@ public:
     return *MetalPtr;
   }
 
+  SemaGLSL &GLSL() {
+    assert(GLSLPtr);
+    return *GLSLPtr;
+  }
+
   SemaHexagon &Hexagon() {
     assert(HexagonPtr);
     return *HexagonPtr;
@@ -1673,6 +1679,7 @@ private:
   std::unique_ptr<SemaDirectX> DirectXPtr;
   std::unique_ptr<SemaHLSL> HLSLPtr;
   std::unique_ptr<SemaMetal> MetalPtr;
+  std::unique_ptr<SemaGLSL> GLSLPtr;
   std::unique_ptr<SemaHexagon> HexagonPtr;
   std::unique_ptr<SemaLoongArch> LoongArchPtr;
   std::unique_ptr<SemaM68k> M68kPtr;

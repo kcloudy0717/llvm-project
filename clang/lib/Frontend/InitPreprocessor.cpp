@@ -538,6 +538,14 @@ static void InitializeStandardPredefinedMacros(const TargetInfo &TI,
     }
     // The shader is for Vulkan.
     Builder.defineMacro("VULKAN", "100");
+    // The macro of every extension the version of the shader has is defined
+    // from the start, whatever #extension says of it later.
+#define GLSL_EXTENSION(Suffix, Desktop, ES)                                    \
+  if ((LangOpts.GLSLES ? (ES) : (Desktop)) <=                                  \
+      static_cast<unsigned>(LangOpts.getGLSLVersion()))                        \
+    Builder.defineMacro("GL_" #Suffix, "1");
+#include "clang/Basic/GLSLExtensions.def"
+#undef GLSL_EXTENSION
     // The stage, under the name GL_EXT_spirv_intrinsics gives it.
     switch (LangOpts.getGLSLStage()) {
     case LangOptions::GLSL_StageTessControl:

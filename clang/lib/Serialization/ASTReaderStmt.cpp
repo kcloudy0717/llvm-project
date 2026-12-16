@@ -149,6 +149,12 @@ void ASTStmtReader::VisitNullStmt(NullStmt *S) {
   S->NullStmtBits.HasLeadingEmptyMacro = Record.readInt();
 }
 
+void ASTStmtReader::VisitDiscardStmt(DiscardStmt *S) {
+  VisitStmt(S);
+  S->setKind(static_cast<DiscardStmt::Kind>(Record.readInt()));
+  S->setDiscardLoc(readSourceLocation());
+}
+
 void ASTStmtReader::VisitCompoundStmt(CompoundStmt *S) {
   VisitStmt(S);
   SmallVector<Stmt *, 16> Stmts;
@@ -3201,6 +3207,10 @@ Stmt *ASTReader::ReadStmtFromStream(ModuleFile &F) {
 
     case STMT_NULL:
       S = new (Context) NullStmt(Empty);
+      break;
+
+    case STMT_DISCARD:
+      S = new (Context) DiscardStmt(Empty);
       break;
 
     case STMT_COMPOUND: {

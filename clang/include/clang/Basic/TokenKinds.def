@@ -153,6 +153,7 @@ PPKEYWORD(__private_macro)
 
 // GLSL
 PPKEYWORD(version)
+PPKEYWORD(extension)
 
 //===----------------------------------------------------------------------===//
 // Language keywords.
@@ -293,6 +294,7 @@ PUNCTUATOR(greatergreatergreater, ">>>")
 //   KEYNOOPENCL  - This is a keyword that is not supported in OpenCL
 //   KEYNOHLSL    - This is a keyword that is not supported in HLSL
 //   KEYMETAL     - This is a keyword in Metal
+//   KEYGLSL      - This is a keyword in GLSL
 //   KEYALTIVEC - This is a keyword in AltiVec
 //   KEYZVECTOR - This is a keyword for the System z vector extensions,
 //                which are heavily based on AltiVec
@@ -410,7 +412,7 @@ CXX_KEYWORD_OPERATOR(xor     , caret)
 CXX_KEYWORD_OPERATOR(xor_eq  , caretequal)
 
 // C99 Keywords.
-C99_KEYWORD(restrict                    , 0)
+C99_KEYWORD(restrict                    , KEYGLSL)
 C99_KEYWORD(inline                      , KEYCXX|KEYGNU)
 
 
@@ -550,13 +552,13 @@ KEYWORD(tbuffer                     , KEYHLSL)
 KEYWORD(groupshared                 , KEYHLSL)
 KEYWORD(nointerpolation             , KEYHLSL)
 KEYWORD(linear                      , KEYHLSL)
-KEYWORD(centroid                    , KEYHLSL)
-KEYWORD(noperspective               , KEYHLSL)
-KEYWORD(sample                      , KEYHLSL)
+KEYWORD(centroid                    , KEYHLSL | KEYGLSL)
+KEYWORD(noperspective               , KEYHLSL | KEYGLSL)
+KEYWORD(sample                      , KEYHLSL | KEYGLSL)
 KEYWORD(center                      , KEYHLSL)
-KEYWORD(in                          , KEYHLSL)
-KEYWORD(inout                       , KEYHLSL)
-KEYWORD(out                         , KEYHLSL)
+KEYWORD(in                          , KEYHLSL | KEYGLSL)
+KEYWORD(inout                       , KEYHLSL | KEYGLSL)
+KEYWORD(out                         , KEYHLSL | KEYGLSL)
 KEYWORD(row_major                   , KEYHLSL)
 KEYWORD(column_major                , KEYHLSL)
 // HLSL Intangible Types
@@ -574,11 +576,39 @@ KEYWORD(threadgroup                 , KEYMETAL)
 KEYWORD(threadgroup_imageblock      , KEYMETAL)
 KEYWORD(ray_data                    , KEYMETAL)
 KEYWORD(object_data                 , KEYMETAL)
-KEYWORD(coherent                    , KEYMETAL)
+KEYWORD(coherent                    , KEYMETAL | KEYGLSL)
 KEYWORD(vertex                      , KEYMETAL)
 KEYWORD(fragment                    , KEYMETAL)
 KEYWORD(as_type                     , KEYMETAL)
 KEYWORD(__metal_generic             , KEYMETAL)
+
+// GLSL keywords. The types of the language are typedefs of glsl.h; `in`, `out`,
+// `inout`, `centroid`, `noperspective` and `sample` are the tokens of HLSL's.
+KEYWORD(uniform                     , KEYGLSL)
+KEYWORD(buffer                      , KEYGLSL)
+KEYWORD(shared                      , KEYGLSL)
+KEYWORD(layout                      , KEYGLSL)
+KEYWORD(flat                        , KEYGLSL)
+KEYWORD(smooth                      , KEYGLSL)
+KEYWORD(patch                       , KEYGLSL)
+KEYWORD(precise                     , KEYGLSL)
+KEYWORD(invariant                   , KEYGLSL)
+KEYWORD(readonly                    , KEYGLSL)
+KEYWORD(writeonly                   , KEYGLSL)
+KEYWORD(subroutine                  , KEYGLSL)
+KEYWORD(discard                     , KEYGLSL)
+KEYWORD(precision                   , KEYGLSL)
+KEYWORD(highp                       , KEYGLSL)
+KEYWORD(mediump                     , KEYGLSL)
+KEYWORD(lowp                        , KEYGLSL)
+// The words the common extensions of Vulkan add. glslang reserves them only
+// once their extension is enabled; here they are reserved in every shader.
+KEYWORD(nonuniformEXT               , KEYGLSL)
+KEYWORD(nonuniformNV                , KEYGLSL)
+KEYWORD(nontemporal                 , KEYGLSL)
+KEYWORD(subgroupuniformEXT          , KEYGLSL)
+KEYWORD(demote                      , KEYGLSL)
+KEYWORD(terminateInvocation         , KEYGLSL)
 
 // Borland Extensions.
 KEYWORD(__pascal                    , KEYALL)

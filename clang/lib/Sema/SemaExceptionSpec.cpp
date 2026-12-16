@@ -1373,6 +1373,7 @@ CanThrowResult Sema::canThrow(const Stmt *S) {
   case Stmt::CXXCatchStmtClass:
   case Stmt::CXXForRangeStmtClass:
   case Stmt::DefaultStmtClass:
+  case Stmt::DiscardStmtClass:
   case Stmt::DoStmtClass:
   case Stmt::ForStmtClass:
   case Stmt::GCCAsmStmtClass:

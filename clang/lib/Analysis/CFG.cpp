@@ -2462,6 +2462,11 @@ CFGBlock *CFGBuilder::Visit(Stmt * S, AddStmtChoice asc,
     case Stmt::NullStmtClass:
       return Block;
 
+    // `discard` is not a terminator of the control flow: what follows it is
+    // reachable, as a shader may go on after it.
+    case Stmt::DiscardStmtClass:
+      return Block;
+
     case Stmt::ObjCAtCatchStmtClass:
       return VisitObjCAtCatchStmt(cast<ObjCAtCatchStmt>(S));
 

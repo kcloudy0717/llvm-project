@@ -911,7 +911,8 @@ void PathDiagnosticBuilder::generateMinimalDiagForBlockEdge(
   }
 
   case Stmt::BreakStmtClass:
-  case Stmt::ContinueStmtClass: {
+  case Stmt::ContinueStmtClass:
+  case Stmt::DiscardStmtClass: {
     std::string sbuf;
     llvm::raw_string_ostream os(sbuf);
     PathDiagnosticLocation End = ExecutionContinues(os, C);

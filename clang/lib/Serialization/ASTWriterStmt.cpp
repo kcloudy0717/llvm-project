@@ -137,6 +137,13 @@ void ASTStmtWriter::VisitNullStmt(NullStmt *S) {
   Code = serialization::STMT_NULL;
 }
 
+void ASTStmtWriter::VisitDiscardStmt(DiscardStmt *S) {
+  VisitStmt(S);
+  Record.push_back(llvm::to_underlying(S->getKind()));
+  Record.AddSourceLocation(S->getDiscardLoc());
+  Code = serialization::STMT_DISCARD;
+}
+
 void ASTStmtWriter::VisitCompoundStmt(CompoundStmt *S) {
   VisitStmt(S);
 

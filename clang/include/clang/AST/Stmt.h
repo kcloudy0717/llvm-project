@@ -143,6 +143,21 @@ protected:
     SourceLocation SemiLoc;
   };
 
+  class DiscardStmtBitfields {
+    friend class ASTStmtReader;
+    friend class ASTStmtWriter;
+    friend class DiscardStmt;
+
+    LLVM_PREFERRED_TYPE(StmtBitfields)
+    unsigned : NumStmtBits;
+
+    LLVM_PREFERRED_TYPE(unsigned)
+    unsigned DiscardKind : 2;
+
+    /// The location of the keyword.
+    SourceLocation DiscardLoc;
+  };
+
   class CompoundStmtBitfields {
     friend class ASTStmtReader;
     friend class CompoundStmt;
@@ -1334,6 +1349,7 @@ protected:
     // Statements
     StmtBitfields StmtBits;
     NullStmtBitfields NullStmtBits;
+    DiscardStmtBitfields DiscardStmtBits;
     CompoundStmtBitfields CompoundStmtBits;
     LabelStmtBitfields LabelStmtBits;
     AttributedStmtBitfields AttributedStmtBits;
@@ -1732,6 +1748,49 @@ public:
 
   static bool classof(const Stmt *T) {
     return T->getStmtClass() == NullStmtClass;
+  }
+
+  child_range children() {
+    return child_range(child_iterator(), child_iterator());
+  }
+
+  const_child_range children() const {
+    return const_child_range(const_child_iterator(), const_child_iterator());
+  }
+};
+
+/// `discard`, `demote` or `terminateInvocation` of GLSL: the statement that
+/// ends what the invocation of a fragment shader writes, the invocation, or
+/// only its being one that writes.
+class DiscardStmt : public Stmt {
+public:
+  /// The three statements. `discard` ends the fragment,
+  /// `terminateInvocation` the invocation, and `demote` makes the invocation a
+  /// helper one, which goes on.
+  enum class Kind { Discard, Demote, TerminateInvocation };
+
+  DiscardStmt(Kind K, SourceLocation DiscardLoc) : Stmt(DiscardStmtClass) {
+    DiscardStmtBits.DiscardKind = llvm::to_underlying(K);
+    DiscardStmtBits.DiscardLoc = DiscardLoc;
+  }
+
+  /// Build an empty discard statement.
+  explicit DiscardStmt(EmptyShell Empty) : Stmt(DiscardStmtClass, Empty) {}
+
+  Kind getKind() const {
+    return static_cast<Kind>(DiscardStmtBits.DiscardKind);
+  }
+  void setKind(Kind K) { DiscardStmtBits.DiscardKind = llvm::to_underlying(K); }
+
+  /// The location of the keyword.
+  SourceLocation getDiscardLoc() const { return DiscardStmtBits.DiscardLoc; }
+  void setDiscardLoc(SourceLocation L) { DiscardStmtBits.DiscardLoc = L; }
+
+  SourceLocation getBeginLoc() const LLVM_READONLY { return getDiscardLoc(); }
+  SourceLocation getEndLoc() const LLVM_READONLY { return getDiscardLoc(); }
+
+  static bool classof(const Stmt *T) {
+    return T->getStmtClass() == DiscardStmtClass;
   }
 
   child_range children() {

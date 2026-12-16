@@ -23,6 +23,7 @@
 #include "clang/Sema/EnterExpressionEvaluationContext.h"
 #include "clang/Sema/Scope.h"
 #include "clang/Sema/SemaCodeCompletion.h"
+#include "clang/Sema/SemaGLSL.h"
 #include "clang/Sema/SemaObjC.h"
 #include "clang/Sema/SemaOpenACC.h"
 #include "clang/Sema/SemaOpenMP.h"
@@ -208,6 +209,7 @@ Retry:
     // in C++, we always allow a declaration, but in C we need to check whether
     // we're in a statement context that allows declarations. e.g., in C, the
     // following is invalid: if (1) int x;
+    }
     if ((getLangOpts().CPlusPlus || getLangOpts().MicrosoftExt ||
          (StmtCtx & ParsedStmtContext::AllowDeclarationsInC) !=
              ParsedStmtContext()) &&
@@ -334,6 +336,12 @@ Retry:
   case tok::kw_break:               // C99 6.8.6.3: break-statement
     Res = ParseBreakStatement();
     SemiError = "break";
+    break;
+  case tok::kw_discard: // GLSL: discard, demote, terminateInvocation
+  case tok::kw_demote:
+  case tok::kw_terminateInvocation:
+    Res = ParseDiscardStatement();
+    SemiError = "discard";
     break;
   case tok::kw_return:              // C99 6.8.6.4: return-statement
     Res = ParseReturnStatement();
@@ -2493,6 +2501,15 @@ StmtResult Parser::ParseContinueStatement() {
 
 StmtResult Parser::ParseBreakStatement() {
   return ParseBreakOrContinueStatement(/*IsContinue=*/false);
+}
+
+StmtResult Parser::ParseDiscardStatement() {
+  using Kind = DiscardStmt::Kind;
+  Kind TheKind = Tok.is(tok::kw_discard)  ? Kind::Discard
+                 : Tok.is(tok::kw_demote) ? Kind::Demote
+                                          : Kind::TerminateInvocation;
+  SourceLocation KwLoc = ConsumeToken(); // Eat the keyword.
+  return Actions.GLSL().ActOnDiscardStmt(TheKind, KwLoc);
 }
 
 StmtResult Parser::ParseReturnStatement() {

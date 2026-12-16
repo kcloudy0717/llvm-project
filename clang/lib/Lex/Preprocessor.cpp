@@ -118,6 +118,8 @@ Preprocessor::Preprocessor(const PreprocessorOptions &PPOpts,
   NumCachedTokenLexers = 0;
   PragmasEnabled = true;
   MetalInternals = false;
+  GLSL_WarnOnEveryExtension = false;
+  GLSL_NoExtension = false;
   ParsingIfOrElifDirective = false;
   PreprocessedOutput = false;
 

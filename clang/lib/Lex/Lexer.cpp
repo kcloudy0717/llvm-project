@@ -4431,7 +4431,8 @@ LexStart:
     if (Char == '=') {
       CurPtr = ConsumeChar(CurPtr, SizeTmp, Result);
       Kind = tok::caretequal;
-    } else if (LangOpts.Reflection && Char == '^') {
+    } else if ((LangOpts.Reflection || LangOpts.GLSL) && Char == '^') {
+      // The reflection operator of C++26, and the logical exclusive or of GLSL.
       CurPtr = ConsumeChar(CurPtr, SizeTmp, Result);
       Kind = tok::caretcaret;
     } else {

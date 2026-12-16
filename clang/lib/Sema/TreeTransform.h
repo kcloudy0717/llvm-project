@@ -8415,6 +8415,11 @@ TreeTransform<Derived>::TransformNullStmt(NullStmt *S) {
   return S;
 }
 
+template <typename Derived>
+StmtResult TreeTransform<Derived>::TransformDiscardStmt(DiscardStmt *S) {
+  return S;
+}
+
 template<typename Derived>
 StmtResult
 TreeTransform<Derived>::TransformCompoundStmt(CompoundStmt *S) {

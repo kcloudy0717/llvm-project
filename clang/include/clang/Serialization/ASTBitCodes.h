@@ -2111,6 +2111,9 @@ enum StmtCode {
   EXPR_HLSL_OUT_ARG,
 
   STMT_DEFER,
+
+  // GLSL Constructs
+  STMT_DISCARD,
 };
 
 /// The kinds of designators that can occur in a

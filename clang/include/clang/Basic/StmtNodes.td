@@ -31,6 +31,9 @@ def LoopControlStmt : StmtNode<Stmt, 1>;
 def ContinueStmt : StmtNode<LoopControlStmt>;
 def BreakStmt : StmtNode<LoopControlStmt>;
 
+// The statement of GLSL that ends the work of an invocation: `discard`.
+def DiscardStmt : StmtNode<Stmt>;
+
 // Statements that might produce a value (for example, as the last non-null
 // statement in a GNU statement-expression).
 def ValueStmt : StmtNode<Stmt, 1>;

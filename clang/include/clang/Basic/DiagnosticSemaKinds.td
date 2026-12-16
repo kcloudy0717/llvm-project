@@ -14795,4 +14795,8 @@ def err_metal_unsupported : Error<"%0 is not supported in Metal">;
 def err_metal_unsupported_plural : Error<"%0 are not supported in Metal">;
 def err_metal_register
     : Error<"Metal does not support the 'register' storage class specifier">;
+
+// GLSL, in the words glslang has for them.
+def err_glsl_logical_xor_operands : Error<
+    "'^^' : wrong operand types: no operation '^^' exists that takes a left-hand operand of type %0 and a right operand of type %1 (or there is no acceptable conversion)">;
 } // end of sema component.

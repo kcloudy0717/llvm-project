@@ -6888,6 +6888,7 @@ template <class Emitter> bool Compiler<Emitter>::visitStmt(const Stmt *S) {
   case Stmt::NullStmtClass:
     return true;
   // Always invalid statements.
+  case Stmt::DiscardStmtClass:
   case Stmt::GCCAsmStmtClass:
   case Stmt::MSAsmStmtClass:
   case Stmt::GotoStmtClass:

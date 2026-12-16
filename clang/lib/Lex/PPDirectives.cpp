@@ -1451,9 +1451,13 @@ void Preprocessor::HandleDirective(Token &Result) {
     case tok::pp_line:
       return HandleLineDirective();
 
-    // GLSL: the version of the shader.
+    // GLSL: the version of the shader, and an extension of it.
     case tok::pp_version:
       return HandleVersionDirective(Introducer.getLocation());
+    case tok::pp_extension:
+      if (getLangOpts().GLSL)
+        return HandleExtensionDirective(Introducer.getLocation());
+      break;
 
     // C99 6.10.5 - Error Directive.
     case tok::pp_error:
@@ -1743,6 +1747,84 @@ void Preprocessor::HandleVersionDirective(SourceLocation Loc) {
                static_cast<LangStandard::Kind>(LangOpts.LangStd))
                .getName();
   }
+}
+
+/// Handle #extension: `#extension extension_name : behavior`.
+///
+/// `all` stands for every extension, and takes only `warn` and `disable`. What
+/// an extension does not exist is said of it where it is required, and warned
+/// about elsewhere, as glslang has it. Nothing is expanded on the line of the
+/// directive.
+void Preprocessor::HandleExtensionDirective(SourceLocation Loc) {
+  Token NameTok;
+  LexUnexpandedToken(NameTok);
+  if (NameTok.isNot(tok::identifier)) {
+    Diag(Loc, diag::err_pp_glsl_extension_name);
+    DiscardUntilEndOfDirective();
+    return;
+  }
+  StringRef Name = getSpelling(NameTok);
+
+  Token ColonTok;
+  LexUnexpandedToken(ColonTok);
+  if (!ColonTok.is(tok::colon)) {
+    Diag(NameTok.getEndLoc(), diag::err_pp_glsl_extension_colon);
+    DiscardUntilEndOfDirective();
+    return;
+  }
+
+  Token BehaviorTok;
+  LexUnexpandedToken(BehaviorTok);
+  StringRef Spelled =
+      BehaviorTok.is(tok::identifier) ? getSpelling(BehaviorTok) : StringRef();
+  enum Behavior { Require, Enable, Warn, Disable };
+  Behavior TheBehavior;
+  if (Spelled == "require")
+    TheBehavior = Require;
+  else if (Spelled == "enable")
+    TheBehavior = Enable;
+  else if (Spelled == "warn")
+    TheBehavior = Warn;
+  else if (Spelled == "disable")
+    TheBehavior = Disable;
+  else {
+    Diag(BehaviorTok.is(tok::eod) ? ColonTok.getEndLoc()
+                                  : BehaviorTok.getLocation(),
+         diag::err_pp_glsl_extension_behavior)
+        << Spelled;
+    DiscardUntilEndOfDirective();
+    return;
+  }
+  CheckEndOfDirective("extension");
+
+  if (Name == "all") {
+    if (TheBehavior == Require || TheBehavior == Enable) {
+      Diag(Loc, diag::err_pp_glsl_extension_all);
+      return;
+    }
+    GLSL_WarnOnEveryExtension = TheBehavior == Warn;
+    GLSL_NoExtension = TheBehavior == Disable;
+    return;
+  }
+
+  std::optional<GLSLExtension> Extension = findGLSLExtension(Name);
+  if (!Extension) {
+    Diag(Loc, TheBehavior == Require
+                  ? diag::err_pp_glsl_extension_not_supported
+                  : diag::warn_pp_glsl_extension_not_supported)
+        << Name;
+    return;
+  }
+  GLSL_Extensions.emplace_back(*Extension, TheBehavior != Disable);
+}
+
+bool Preprocessor::isGLSLExtensionEnabled(GLSLExtension Extension) const {
+  if (GLSL_NoExtension)
+    return false;
+  for (const auto &[Of, Enabled] : llvm::reverse(GLSL_Extensions))
+    if (Of == Extension)
+      return Enabled;
+  return false;
 }
 
 /// ReadLineMarkerFlags - Parse and validate any flags at the end of a GNU line

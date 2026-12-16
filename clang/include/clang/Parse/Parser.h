@@ -7671,6 +7671,20 @@ public:
   ///
   StmtResult ParseBreakStatement();
 
+  /// ParseDiscardStatement
+  ///
+  /// GLSL's jump-statement that is no jump of C:
+  /// \verbatim
+  ///       jump-statement:
+  ///         'discard' ';'
+  ///         'demote' ';'
+  ///         'terminateInvocation' ';'
+  /// \endverbatim
+  ///
+  /// Note: this lets the caller parse the end ';'.
+  ///
+  StmtResult ParseDiscardStatement();
+
   /// ParseReturnStatement
   /// \verbatim
   ///       jump-statement:

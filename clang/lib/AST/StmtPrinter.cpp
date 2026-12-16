@@ -525,6 +525,23 @@ void StmtPrinter::VisitBreakStmt(BreakStmt *Node) {
   if (Policy.IncludeNewlines) OS << NL;
 }
 
+void StmtPrinter::VisitDiscardStmt(DiscardStmt *Node) {
+  Indent();
+  switch (Node->getKind()) {
+  case DiscardStmt::Kind::Discard:
+    OS << "discard;";
+    break;
+  case DiscardStmt::Kind::Demote:
+    OS << "demote;";
+    break;
+  case DiscardStmt::Kind::TerminateInvocation:
+    OS << "terminateInvocation;";
+    break;
+  }
+  if (Policy.IncludeNewlines)
+    OS << NL;
+}
+
 void StmtPrinter::VisitDeferStmt(DeferStmt *Node) {
   Indent() << "_Defer";
   PrintControlledStmt(Node->getBody());

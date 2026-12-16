@@ -417,6 +417,7 @@ void CoreEngine::HandleBlockExit(const CFGBlock * B, ExplodedNode *Pred) {
       case Stmt::SEHLeaveStmtClass:
       case Stmt::ContinueStmtClass:
       case Stmt::BreakStmtClass:
+      case Stmt::DiscardStmtClass:
       case Stmt::GotoStmtClass:
         break;
 

@@ -839,6 +839,24 @@ def err_pp_glsl_version_not_first : Error<
   "'#version' : must occur first in shader">;
 def err_pp_glsl_version_mismatch : Error<
   "#version %0 does not agree with the standard the file is compiled as, %1">;
+def err_pp_glsl_extension_name : Error<"'#extension' : extension name missing">;
+def err_pp_glsl_extension_colon : Error<
+  "'#extension' : ':' missing after extension name">;
+def err_pp_glsl_extension_behavior : Error<
+  "'#extension' : behavior not supported: %0">;
+def err_pp_glsl_extension_all : Error<
+  "'#extension' : extension 'all' cannot have 'require' or 'enable' behavior">;
+def err_pp_glsl_extension_not_supported : Error<
+  "'#extension' : extension not supported: %0">;
+def warn_pp_glsl_extension_not_supported : Warning<
+  "'#extension' : extension not supported: %0">;
+def err_pp_glsl_shader_stage_invalid : Error<
+  "invalid stage for 'shader_stage' #pragma: '%0'">;
+def err_pp_glsl_shader_stage_late : Error<
+  "the first 'shader_stage' #pragma must appear before any non-preprocessing "
+  "code">;
+def err_pp_glsl_shader_stage_conflict : Error<
+  "conflicting stages for 'shader_stage' #pragma: '%0' (was '%1' at %2)">;
 def err_pp_linemarker_invalid_filename : Error<
   "invalid filename for line marker directive">;
 def err_pp_linemarker_invalid_flag : Error<

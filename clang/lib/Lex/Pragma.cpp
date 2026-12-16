@@ -14,6 +14,7 @@
 #include "clang/Lex/Pragma.h"
 #include "clang/Basic/CLWarnings.h"
 #include "clang/Basic/Diagnostic.h"
+#include "clang/Basic/GLSLShaderStage.h"
 #include "clang/Basic/IdentifierTable.h"
 #include "clang/Basic/LLVM.h"
 #include "clang/Basic/LangOptions.h"
@@ -2245,6 +2246,62 @@ struct PragmaMetalHandler : public PragmaNamespace {
   }
 };
 
+/// PragmaGLSLShaderStageHandler - "\#pragma shader_stage(<stage>)" names the
+/// stage of a GLSL file whose name does not, as glslc reads it. The driver has
+/// read the pragma to tell the compiler the stage, so what is left is to see
+/// that the shader agrees with itself: the first of these pragmas comes before
+/// any code, and no other one names another stage.
+struct PragmaGLSLShaderStageHandler : public PragmaHandler {
+  PragmaGLSLShaderStageHandler() : PragmaHandler("shader_stage") {}
+
+  void HandlePragma(Preprocessor &PP, PragmaIntroducer Introducer,
+                    Token &StageTok) override {
+    Token Tok;
+    PP.LexUnexpandedToken(Tok);
+    if (!Tok.is(tok::l_paren)) {
+      PP.Diag(Tok, diag::err_expected) << tok::l_paren;
+      return;
+    }
+    PP.LexUnexpandedToken(Tok);
+    Token NameTok = Tok;
+    StringRef Name =
+        Tok.is(tok::identifier) ? PP.getSpelling(Tok) : StringRef();
+    PP.LexUnexpandedToken(Tok);
+    if (!Tok.is(tok::r_paren)) {
+      PP.Diag(Tok, diag::err_expected) << tok::r_paren;
+      return;
+    }
+    PP.CheckEndOfDirective("pragma shader_stage");
+
+    std::optional<LangOptions::GLSLShaderStage> Stage =
+        getGLSLShaderStage(Name);
+    if (!Stage) {
+      PP.Diag(NameTok.getLocation(), diag::err_pp_glsl_shader_stage_invalid)
+          << Name;
+      return;
+    }
+    SourceManager &SM = PP.getSourceManager();
+    SourceLocation Loc = StageTok.getLocation();
+    if (!SM.isInMainFile(Loc))
+      return;
+
+    // It comes before anything but white space, comments and directives.
+    bool Invalid = false;
+    StringRef Shader = SM.getBufferData(SM.getFileID(Loc), &Invalid);
+    if (Invalid ||
+        !glslIsOnlyPreprocessing(Shader.take_front(SM.getFileOffset(Loc))))
+      PP.Diag(Loc, diag::err_pp_glsl_shader_stage_late);
+
+    auto [First, FirstLoc] = PP.getGLSLShaderStagePragma();
+    if (First == LangOptions::GLSL_StageUnset)
+      PP.setGLSLShaderStagePragma(*Stage, Loc);
+    else if (*Stage != First)
+      PP.Diag(Loc, diag::err_pp_glsl_shader_stage_conflict)
+          << getGLSLShaderStageName(*Stage) << getGLSLShaderStageName(First)
+          << FirstLoc;
+  }
+};
+
 } // namespace
 
 void Preprocessor::RegisterBuiltinPragmas() {
@@ -2257,6 +2314,10 @@ void Preprocessor::RegisterBuiltinPragmas() {
   // #pragma METAL ...
   if (LangOpts.Metal)
     AddPragmaHandler(new PragmaMetalHandler());
+
+  // #pragma shader_stage(...)
+  if (LangOpts.GLSL)
+    AddPragmaHandler(new PragmaGLSLShaderStageHandler());
 
   // #pragma GCC ...
   AddPragmaHandler("GCC", new PragmaPoisonHandler());

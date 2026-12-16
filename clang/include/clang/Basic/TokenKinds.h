@@ -85,6 +85,10 @@ const char *getPunctuatorSpelling(TokenKind Kind) LLVM_READNONE;
 /// tokens like 'int' and 'dynamic_cast'. Returns NULL for other token kinds.
 const char *getKeywordSpelling(TokenKind Kind) LLVM_READNONE;
 
+/// Whether the keyword token \p Kind is a word of GLSL: one of its own, or
+/// one of C's that it kept. The other keywords are reserved words there.
+bool isGLSLKeyword(TokenKind Kind) LLVM_READNONE;
+
 /// Determines the spelling of simple Objective-C keyword tokens like '@import'.
 /// Returns NULL for other token kinds.
 const char *getObjCKeywordSpelling(ObjCKeywordKind Kind) LLVM_READNONE;

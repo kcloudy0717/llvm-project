@@ -114,6 +114,7 @@ set(glsl_h
   glsl.h
   )
 set(glsl_subdir_files
+  glsl/glsl_basic_types.h
   )
 set(glsl_files
   ${glsl_h}

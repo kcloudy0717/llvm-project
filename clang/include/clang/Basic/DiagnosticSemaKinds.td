@@ -14797,8 +14797,12 @@ def err_metal_register
     : Error<"Metal does not support the 'register' storage class specifier">;
 
 // GLSL, in the words glslang has for them.
-def err_glsl_logical_xor_operands : Error<
-    "'^^' : wrong operand types: no operation '^^' exists that takes a left-hand operand of type %0 and a right operand of type %1 (or there is no acceptable conversion)">;
+def err_glsl_binary_operands : Error<
+    "'%0' : wrong operand types: no operation '%0' exists that takes a left-hand operand of type %1 and a right-hand operand of type %2 (or there is no acceptable conversion)">;
+def err_glsl_unary_operand : Error<
+    "'%0' : wrong operand type no operation '%0' exists that takes an operand of type %1 (or there is no acceptable conversion)">;
+def err_glsl_convert : Error<"'%0' : cannot convert from %1 to %2">;
+def err_glsl_condition : Error<"boolean expression expected">;
 def err_glsl_qualified_undeclared : Error<"%0 : identifier not previously declared">;
 def err_glsl_length_unsized : Error<
     "'length' : array must be declared with a size before using this method">;
@@ -14807,4 +14811,39 @@ def err_glsl_array_constructor_count : Error<
     "'constructor' : array constructor needs one argument per array element: the array has %0 element%select{|s}1, and the constructor %2 argument%select{|s}3">;
 def err_glsl_array_constructor_unsized_empty : Error<
     "'constructor' : array constructor must have at least one argument">;
+def err_glsl_ctor_not_enough : Error<
+    "'constructor' : not enough data provided for construction">;
+def err_glsl_ctor_too_many : Error<"'constructor' : too many arguments">;
+def err_glsl_ctor_argument : Error<
+    "'constructor' : cannot convert parameter %0 from %1 to %2">;
+def err_glsl_ctor_struct_count : Error<
+    "'constructor' : Number of constructor parameters does not match the number of structure fields">;
+def err_glsl_ctor_struct : Error<"'%0' : cannot construct with these arguments">;
+def err_glsl_matrix_ctor_from_matrix : Error<
+    "'constructor' : matrix constructed from matrix can only have one argument">;
+def err_glsl_lvalue_required : Error<"l-value required%select{| (can't modify a const)}0">;
+def err_glsl_out_argument : Error<
+    "non-LValue cannot be passed for 'out' or 'inout' parameters">;
+def err_glsl_swizzle_too_long : Error<"'%0' : vector swizzle too long">;
+def err_glsl_swizzle_unknown : Error<"'%0' : unknown swizzle selection">;
+def err_glsl_swizzle_set : Error<"'%0' : vector swizzle selectors not from the same set">;
+def err_glsl_swizzle_range : Error<"'%0' : vector swizzle selection out of range">;
+def err_glsl_swizzle_duplicate : Error<"'assign' : l-value of swizzle cannot have duplicate components">;
+def err_glsl_field_not_apply : Error<"'%0' : does not apply to this type: %1">;
+def err_glsl_field_array : Error<"'.' : cannot apply to an array: %0">;
+def err_glsl_version_feature : Error<
+    "'%0' : not supported for this version or the enabled extensions">;
+def err_glsl_profile_feature : Error<"'%0' : not supported with this profile: es">;
+def err_glsl_index_not_indexable : Error<
+    "%select{'%1'|expression}0 : left of '[' is not of type array, matrix, or vector">;
+def err_glsl_index_integer : Error<"'[]' : scalar integer expression required">;
+def err_glsl_index_negative : Error<"'[' : index out of range '%0'">;
+def err_glsl_index_range : Error<
+    "'[' : %select{array|vector|matrix}0 index out of range '%1'">;
+def err_glsl_array_size_required : Error<"array size required">;
+def err_glsl_ctor_cant_convert : Error<"'constructor' : can't convert">;
+def err_glsl_ctor_cannot_construct : Error<
+    "%0 : cannot construct with these arguments">;
+def err_glsl_ctor_array_argument : Error<
+    "'constructor' : constructing non-array constituent from array argument">;
 } // end of sema component.

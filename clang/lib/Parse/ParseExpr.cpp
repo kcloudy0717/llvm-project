@@ -1413,8 +1413,10 @@ Parser::ParseCastExpression(CastParseKind ParseKind, bool isAddressOfOperand,
 
     // The array constructor of GLSL: T[n](...), the brackets of the type
     // before the parentheses of the elements.
-    if (getLangOpts().GLSL && Tok.is(tok::l_square))
-      return ParseGLSLArrayConstructor(DS);
+    if (getLangOpts().GLSL && Tok.is(tok::l_square)) {
+      Res = ParseGLSLArrayConstructor(DS);
+      break;
+    }
 
     if (Tok.isNot(tok::l_paren) &&
         (!getLangOpts().CPlusPlus11 || Tok.isNot(tok::l_brace)))

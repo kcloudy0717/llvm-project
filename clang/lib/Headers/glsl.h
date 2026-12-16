@@ -18,4 +18,7 @@
 // The scalar type of GLSL that C++ does not have.
 typedef unsigned int uint;
 
+// The vectors, the matrices and the opaque types.
+#include "glsl/glsl_basic_types.h"
+
 #endif // __GLSL_H

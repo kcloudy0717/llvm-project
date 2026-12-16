@@ -29,6 +29,7 @@
 #include "clang/Sema/Lookup.h"
 #include "clang/Sema/Ownership.h"
 #include "clang/Sema/SemaBPF.h"
+#include "clang/Sema/SemaGLSL.h"
 #include "clang/Sema/SemaHLSL.h"
 #include "clang/Sema/SemaMetal.h"
 #include "clang/Sema/SemaObjC.h"
@@ -1896,7 +1897,8 @@ void InitListChecker::CheckMatrixType(const InitializedEntity &Entity,
                                       unsigned &Index,
                                       InitListExpr *StructuredList,
                                       unsigned &StructuredIndex) {
-  if (!SemaRef.getLangOpts().HLSL)
+  // HLSL and GLSL fill a matrix from a list of all its elements.
+  if (!SemaRef.getLangOpts().HLSL && !SemaRef.getLangOpts().GLSL)
     return;
 
   const ConstantMatrixType *MT = DeclType->castAs<ConstantMatrixType>();
@@ -6966,6 +6968,16 @@ void InitializationSequence::InitializeFrom(Sema &S,
         SrcType =
             cast<ArrayParameterType>(SrcType)->getConstantArrayType(Context);
       if (S.Context.hasSameUnqualifiedType(DestType, SrcType)) {
+        TryArrayCopy(S, Kind, Entity, Initializer, DestType, *this,
+                     TreatUnavailableAsInvalid);
+        return;
+      }
+    }
+
+    // GLSL copies an array as it copies a scalar: from another of the same
+    // type, whatever is initialized.
+    if (S.getLangOpts().GLSL && Initializer) {
+      if (S.Context.hasSameUnqualifiedType(DestType, Initializer->getType())) {
         TryArrayCopy(S, Kind, Entity, Initializer, DestType, *this,
                      TreatUnavailableAsInvalid);
         return;

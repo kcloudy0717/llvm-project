@@ -14299,6 +14299,21 @@ void Sema::AddInitializerToDecl(Decl *RealDecl, Expr *Init, bool DirectInit) {
     return;
   }
 
+  // In GLSL an array without a size takes the size of the array of its
+  // element type that initializes it.
+  if (getLangOpts().GLSL && !Init->isTypeDependent() &&
+      VDecl->getType()->isIncompleteArrayType()) {
+    QualType InitType = Init->getType();
+    if (const auto *AT = Context.getAsConstantArrayType(InitType))
+      if (Context.hasSameUnqualifiedType(
+              AT->getElementType(),
+              Context.getAsArrayType(VDecl->getType())->getElementType())) {
+        VDecl->setType(Context.getConstantArrayType(
+            AT->getElementType(), AT->getSize(), /*SizeExpr=*/nullptr,
+            ArraySizeModifier::Normal, AT->getIndexTypeCVRQualifiers()));
+      }
+  }
+
   // C++11 [decl.spec.auto]p6. Deduce the type which 'auto' stands in for.
   if (VDecl->getType()->isUndeducedType()) {
     if (Init->containsErrors()) {
@@ -15018,6 +15033,11 @@ void Sema::ActOnUninitializedDecl(Decl *RealDecl) {
         TentativeDefinitions.push_back(Var);
       return;
     }
+
+    // GLSL: an array is declared without a size, and is sized by what it is
+    // given. What is asked of it before is its own error.
+    if (Type->isIncompleteArrayType() && getLangOpts().GLSL)
+      return;
 
     // Provide a specific diagnostic for uninitialized variable definitions
     // with incomplete array type, unless it is a global unbounded HLSL resource
@@ -16164,6 +16184,14 @@ Decl *Sema::ActOnParamDeclarator(Scope *S, Declarator &D,
            diag::err_hlsl_incomplete_resource_array_in_function_param);
       D.setInvalidType(true);
     }
+  }
+
+  // An array of no size, in no dimension, is no type of a parameter in GLSL.
+  if (getLangOpts().GLSL && Context.getAsIncompleteArrayType(parmDeclType)) {
+    Diag(D.getIdentifierLoc().isValid() ? D.getIdentifierLoc()
+                                        : D.getBeginLoc(),
+         diag::err_glsl_array_size_required);
+    D.setInvalidType(true);
   }
 
   // Temporarily put parameter variables in the translation unit, not

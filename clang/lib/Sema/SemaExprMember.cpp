@@ -21,6 +21,7 @@
 #include "clang/Sema/Overload.h"
 #include "clang/Sema/Scope.h"
 #include "clang/Sema/ScopeInfo.h"
+#include "clang/Sema/SemaGLSL.h"
 #include "clang/Sema/SemaHLSL.h"
 #include "clang/Sema/SemaObjC.h"
 #include "clang/Sema/SemaOpenMP.h"
@@ -1619,6 +1620,15 @@ static ExprResult LookupMemberExpr(Sema &S, LookupResult &R,
     return S.ObjC().HandleExprPropertyRefExpr(
         OPT, BaseExpr.get(), OpLoc, MemberName, MemberLoc, SourceLocation(),
         QualType(), false);
+  }
+
+  // A member of what is no structure in GLSL: a swizzle of a vector or of a
+  // scalar (`V.xx`, `s.xxxx`), or a member that does not apply.
+  if (S.getLangOpts().GLSL) {
+    ExprResult Member = S.GLSL().ActOnNonRecordMember(
+        BaseExpr.get(), OpLoc, DeclarationNameInfo(MemberName, MemberLoc));
+    if (!Member.isUnset())
+      return Member;
   }
 
   if (BaseType->isPackedVectorBoolType(S.Context)) {

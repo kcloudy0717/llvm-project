@@ -15,17 +15,20 @@
 
 #include "clang/AST/Stmt.h"
 #include "clang/AST/Type.h"
+#include "clang/Sema/Overload.h"
 #include "clang/Sema/Ownership.h"
 #include "clang/Sema/SemaBase.h"
 #include "llvm/ADT/ArrayRef.h"
+#include <optional>
 
 namespace clang {
 class DeclSpec;
 class Scope;
 class Expr;
 class IdentifierLoc;
-class ParsedAttributesView;
 class ParsedAttr;
+class ParsedAttributesView;
+class ParmVarDecl;
 class RecordDecl;
 class TypeSourceInfo;
 
@@ -53,13 +56,59 @@ public:
   ExprResult ActOnLengthCall(Expr *Base, SourceLocation DotLoc,
                              SourceLocation NameLoc, SourceLocation RParenLoc);
 
-  /// `T[n](elements)` at \p LParenLoc: an array of the type of \p TInfo with
-  /// one element for each of the elements, which has as many as there are
-  /// when no size is written.
-  ExprResult ActOnArrayConstructor(TypeSourceInfo *TInfo,
-                                   SourceLocation LParenLoc,
-                                   MultiExprArg Elements,
-                                   SourceLocation RParenLoc);
+  /// `T(args)`: a scalar, a vector, a matrix, a structure or an array built
+  /// from what is in the parentheses, at \p LParenLoc; or nothing when \p T
+  /// is none of them.
+  ExprResult BuildConstructor(TypeSourceInfo *TInfo, SourceLocation LParenLoc,
+                              MultiExprArg Arguments, SourceLocation RParenLoc);
+
+  /// Whether a value of \p From is converted to \p To where nothing is
+  /// written (4.1.10): int to uint, int and uint to float and to double,
+  /// float to double, of a scalar and of every element of a vector or a
+  /// matrix, and nothing else. \p Conversion is the conversion of an element
+  /// then.
+  bool isImplicitConversion(QualType From, QualType To,
+                            ImplicitConversionKind &Conversion);
+
+  /// The operands of `LHS Opc RHS` at \p Loc brought to the types the
+  /// operation takes them in, and the type of the result, or no type when
+  /// it takes them in none. An assignment gives the type of its left
+  /// operand, and the value kind \p VK and the object kind \p OK of it; a
+  /// compound assignment computes in \p CompLHSTy and \p CompResultTy.
+  QualType CheckBinaryOperands(BinaryOperatorKind Opc, ExprResult &LHS,
+                               ExprResult &RHS, SourceLocation Loc,
+                               ExprValueKind &VK, ExprObjectKind &OK,
+                               QualType &CompLHSTy, QualType &CompResultTy);
+
+  /// `Opc Input` at \p OpLoc as GLSL has it, or nothing when the stock rule
+  /// is the right one.
+  ExprResult CreateUnaryOp(SourceLocation OpLoc, UnaryOperatorKind Opc,
+                           Expr *Input);
+
+  /// `Cond ? LHS : RHS`: the operands brought to one type, and that type, or
+  /// no type when they have none in common.
+  QualType CheckConditionalOperands(ExprResult &Cond, ExprResult &LHS,
+                                    ExprResult &RHS,
+                                    SourceLocation QuestionLoc);
+
+  /// Whether the argument \p Arg cannot be passed to the `out` or `inout`
+  /// parameter \p Param: it has to be an l-value that can be written. Says
+  /// so then.
+  bool checkInOutArgument(Expr *Arg, ParmVarDecl *Param);
+
+  /// The swizzle \p Member of a vector \p Base at \p OpLoc (5.5): `v.x` is an
+  /// element and `v.xy` a vector; of a scalar, `s.x` is the scalar and
+  /// `s.xxxx` a vector of it. Or no result when the base is a structure; a
+  /// member that does not apply is said so.
+  ExprResult ActOnNonRecordMember(Expr *Base, SourceLocation OpLoc,
+                                  const DeclarationNameInfo &Member);
+
+  /// `Base[Index]` at \p LLoc: an element of an array or of a vector, or a
+  /// column of a matrix, an l-value when the base is one. A constant index is
+  /// checked, as an index that is no integer, or a base that has none. Or
+  /// nothing when the base is of a dependent type.
+  ExprResult ActOnSubscript(Expr *Base, SourceLocation LLoc, Expr *Index,
+                            SourceLocation RLoc);
 
   /// The identifier of a qualifier of `layout(...)`, which names no variable.
   Expr *ActOnLayoutIdentifier(Scope *S, IdentifierInfo *Name,
@@ -93,6 +142,32 @@ public:
   /// are.
   void ActOnBlockWithoutInstance(Scope *S, RecordDecl *Block,
                                  SourceLocation Loc);
+
+private:
+  ExprResult ActOnArrayConstructor(TypeSourceInfo *TInfo,
+                                   SourceLocation LParenLoc,
+                                   MultiExprArg Elements,
+                                   SourceLocation RParenLoc);
+  // A vector, a matrix or a structure built from what is in the parentheses.
+  ExprResult buildVectorConstructor(TypeSourceInfo *TInfo,
+                                    ArrayRef<Expr *> Args,
+                                    SourceLocation LParenLoc,
+                                    SourceLocation RParenLoc);
+  ExprResult buildMatrixConstructor(TypeSourceInfo *TInfo,
+                                    ArrayRef<Expr *> Args,
+                                    SourceLocation LParenLoc,
+                                    SourceLocation RParenLoc);
+  ExprResult buildStructConstructor(TypeSourceInfo *TInfo,
+                                    const RecordDecl *Record,
+                                    ArrayRef<Expr *> Args,
+                                    SourceLocation LParenLoc,
+                                    SourceLocation RParenLoc);
+
+  // A value of the type \p TInfo names from \p Value, which is one: the cast
+  // a functional cast is. A list of components alone would be taken for an
+  // initializer list wherever the stock rules see one.
+  ExprResult castTo(TypeSourceInfo *TInfo, Expr *Value,
+                    SourceLocation LParenLoc, SourceLocation RParenLoc);
 };
 
 } // namespace clang

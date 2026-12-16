@@ -58,6 +58,7 @@
 #include "clang/Sema/SemaBPF.h"
 #include "clang/Sema/SemaCUDA.h"
 #include "clang/Sema/SemaFixItUtils.h"
+#include "clang/Sema/SemaGLSL.h"
 #include "clang/Sema/SemaHLSL.h"
 #include "clang/Sema/SemaHexagon.h"
 #include "clang/Sema/SemaObjC.h"
@@ -4090,14 +4091,15 @@ ExprResult Sema::ActOnNumericConstant(const Token &Tok, Scope *UDLScope) {
     } else if (Literal.isFloat)
       Ty = Context.FloatTy;
     else if (Literal.isLong)
-      Ty = !getLangOpts().HLSL ? Context.LongDoubleTy : Context.DoubleTy;
+      Ty = !getLangOpts().HLSL && !getLangOpts().GLSL ? Context.LongDoubleTy
+                                                      : Context.DoubleTy;
     else if (Literal.isFloat16)
       Ty = Context.Float16Ty;
     else if (Literal.isBFloat16)
       Ty = Context.BFloat16Ty;
     else if (Literal.isFloat128)
       Ty = Context.Float128Ty;
-    else if (getLangOpts().HLSL)
+    else if (getLangOpts().HLSL || getLangOpts().GLSL)
       Ty = Context.FloatTy;
     else
       Ty = Context.DoubleTy;
@@ -5578,6 +5580,13 @@ void Sema::CheckSubscriptAccessOfNoDeref(const ArraySubscriptExpr *E) {
 ExprResult
 Sema::CreateBuiltinArraySubscriptExpr(Expr *Base, SourceLocation LLoc,
                                       Expr *Idx, SourceLocation RLoc) {
+  // GLSL indexes an array, a vector or a matrix, and checks a constant index.
+  if (getLangOpts().GLSL) {
+    ExprResult Index = GLSL().ActOnSubscript(Base, LLoc, Idx, RLoc);
+    if (!Index.isUnset())
+      return Index;
+  }
+
   Expr *LHSExp = Base;
   Expr *RHSExp = Idx;
 
@@ -6559,6 +6568,9 @@ bool Sema::GatherArgumentsForCall(SourceLocation CallLoc, FunctionDecl *FDecl,
           ProtoArgType->isBlockPointerType())
         if (auto *BE = dyn_cast<BlockExpr>(Arg->IgnoreParenNoopCasts(Context)))
           BE->getBlockDecl()->setDoesNotEscape();
+      if (getLangOpts().GLSL && Param && GLSL().checkInOutArgument(Arg, Param))
+        return true;
+
       if ((Proto->getExtParameterInfo(i).getABI() == ParameterABI::HLSLOut ||
            Proto->getExtParameterInfo(i).getABI() == ParameterABI::HLSLInOut)) {
         ExprResult ArgExpr = HLSL().ActOnOutParamExpr(Param, Arg);
@@ -9242,6 +9254,11 @@ QualType Sema::CheckConditionalOperands(ExprResult &Cond, ExprResult &LHS,
   ExprResult RHSResult = CheckPlaceholderExpr(RHS.get());
   if (!RHSResult.isUsable()) return QualType();
   RHS = RHSResult;
+
+  // GLSL: the second and third operands are brought to one type, be they
+  // vectors, matrices, arrays or structures.
+  if (getLangOpts().GLSL)
+    return GLSL().CheckConditionalOperands(Cond, LHS, RHS, QuestionLoc);
 
   // C++ is sufficiently different to merit its own checker.
   if (getLangOpts().CPlusPlus)
@@ -15372,6 +15389,12 @@ static QualType CheckIncrementDecrementOperand(Sema &S, Expr *Op,
   } else if (S.getLangOpts().OpenCL && ResType->isVectorType() &&
              ResType->castAs<VectorType>()->getElementType()->isIntegerType()) {
     // OpenCL V1.2 6.3 says dec/inc ops operate on integer vector types.
+  } else if (S.getLangOpts().GLSL && ResType->isVectorType() &&
+             !ResType->castAs<VectorType>()
+                  ->getElementType()
+                  ->isBooleanType()) {
+    // GLSL increments and decrements a vector of any scalar but bool.
+    // OpenCL V1.2 6.3 says dec/inc ops operate on integer vector types.
   } else {
     S.Diag(OpLoc, diag::err_typecheck_illegal_increment_decrement)
       << ResType << int(IsInc) << Op->getSourceRange();
@@ -16179,6 +16202,38 @@ ExprResult Sema::CreateBuiltinBinOp(SourceLocation OpLoc,
   if (!LHS.isUsable() || !RHS.isUsable())
     return ExprError();
 
+  // GLSL has one rule for the operands of every operator, which brings them
+  // to one type itself.
+  if (getLangOpts().GLSL) {
+    ResultTy = GLSL().CheckBinaryOperands(Opc, LHS, RHS, OpLoc, VK, OK,
+                                          CompLHSTy, CompResultTy);
+    // The left operand of an assignment has to be an l-value that can be
+    // written, as everywhere. An array is one when its elements are, which
+    // the stock rule does not know.
+    if (!ResultTy.isNull() && BinaryOperator::isAssignmentOp(Opc)) {
+      const auto *Swizzle =
+          dyn_cast<ExtVectorElementExpr>(LHS.get()->IgnoreParens());
+      if (Swizzle && Swizzle->containsDuplicateElements()) {
+        Diag(OpLoc, diag::err_glsl_swizzle_duplicate)
+            << LHS.get()->getSourceRange();
+        ResultTy = QualType();
+      } else if (const auto *AT =
+                     LHS.get()->getType()->getAsArrayTypeUnsafe()) {
+        // What is const in an array is its element.
+        bool Const = LHS.get()->getType().isConstQualified() ||
+                     AT->getElementType().isConstQualified();
+        if (!LHS.get()->isLValue() || Const) {
+          Diag(OpLoc, diag::err_glsl_lvalue_required)
+              << Const << LHS.get()->getSourceRange();
+          ResultTy = QualType();
+        }
+      } else if (CheckForModifiableLvalue(LHS.get(), OpLoc, *this)) {
+        ResultTy = QualType();
+      }
+    }
+    goto OperandsChecked;
+  }
+
   if (getLangOpts().OpenCL) {
     QualType LHSTy = LHSExpr->getType();
     QualType RHSTy = RHSExpr->getType();
@@ -16370,6 +16425,7 @@ ExprResult Sema::CreateBuiltinBinOp(SourceLocation OpLoc,
     }
     break;
   }
+OperandsChecked:
   if (ResultTy.isNull() || LHS.isInvalid() || RHS.isInvalid())
     return ExprError();
 
@@ -16875,6 +16931,13 @@ ExprResult Sema::CreateBuiltinUnaryOp(SourceLocation OpLoc,
   bool CanOverflow = false;
 
   bool ConvertHalfVec = false;
+  // GLSL: the operators of its own, or none.
+  if (getLangOpts().GLSL) {
+    ExprResult GLSLResult = GLSL().CreateUnaryOp(OpLoc, Opc, InputExpr);
+    if (!GLSLResult.isUnset())
+      return GLSLResult;
+  }
+
   if (getLangOpts().OpenCL) {
     QualType Ty = InputExpr->getType();
     if (Opc == UO_Minus && Ty->isCooperativeMatrixType())
@@ -22802,8 +22865,9 @@ ExprResult Sema::CheckPlaceholderExpr(Expr *E) {
   case BuiltinType::IncompleteMatrixIdx: {
     auto *MS = cast<MatrixSubscriptExpr>(E->IgnoreParens());
     // At this point, we know there was no second [] to complete the operator.
-    // In HLSL, treat "m[row]" as selecting a row lane of column sized vector.
-    if (getLangOpts().HLSL) {
+    // In HLSL, treat "m[row]" as selecting a row lane of column sized vector,
+    // and in GLSL "m[c]" as a column, which is a row as clang counts them.
+    if (getLangOpts().HLSL || getLangOpts().GLSL) {
       return CreateBuiltinMatrixSingleSubscriptExpr(
           MS->getBase(), MS->getRowIdx(), E->getExprLoc());
     }

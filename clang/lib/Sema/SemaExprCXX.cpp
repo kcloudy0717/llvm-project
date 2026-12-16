@@ -1555,10 +1555,14 @@ Sema::BuildCXXTypeConstructExpr(TypeSourceInfo *TInfo,
   SourceLocation TyBeginLoc = TInfo->getTypeLoc().getBeginLoc();
   SourceRange FullRange = SourceRange(TyBeginLoc, RParenOrBraceLoc);
 
-  // The array constructor of GLSL, T[n](elements): one element per argument.
-  if (getLangOpts().GLSL && !ListInitialization && Ty->isArrayType())
-    return GLSL().ActOnArrayConstructor(TInfo, LParenOrBraceLoc, Exprs,
-                                        RParenOrBraceLoc);
+  // The constructors of GLSL: a scalar, a vector, a matrix, a structure or
+  // an array from what is in the parentheses.
+  if (getLangOpts().GLSL && !ListInitialization) {
+    ExprResult Constructor = GLSL().BuildConstructor(TInfo, LParenOrBraceLoc,
+                                                     Exprs, RParenOrBraceLoc);
+    if (!Constructor.isUnset())
+      return Constructor;
+  }
 
   InitializedEntity Entity =
       InitializedEntity::InitializeTemporary(Context, TInfo);

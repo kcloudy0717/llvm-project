@@ -48,12 +48,15 @@ def KEYGLSL : TokenKey<0x100000000>;
 
 def KEYMAX : TokenKey<KEYGLSL.Value>;
 def KEYALLCXX : TokenKey<!or(KEYCXX.Value, KEYCXX11.Value, KEYCXX20.Value)>;
+// The flags of the languages of their own are not among those KEYALL stands for:
+// GLSL with the others.
 def KEYALL : TokenKey<!and(!or(KEYMAX.Value, !sub(KEYMAX.Value, 1)),
                            !xor(KEYNOMS18.Value, -1),
                            !xor(KEYNOOPENCL.Value, -1),
                            !xor(KEYNOZOS.Value, -1),
                            !xor(KEYNOHLSL.Value, -1),
-                           !xor(KEYMETAL.Value, -1))>;
+                           !xor(KEYMETAL.Value, -1),
+                           !xor(KEYGLSL.Value, -1))>;
 class Trait<string P> {
   string Prefix = P;
   string Spelling = "";

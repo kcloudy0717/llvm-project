@@ -46,6 +46,18 @@ const char *tok::getKeywordSpelling(TokenKind Kind) {
   return nullptr;
 }
 
+bool tok::isGLSLKeyword(TokenKind Kind) {
+  switch (Kind) {
+#define KEYWORD(X, Y)                                                          \
+  case kw_##X:                                                                 \
+    return ((Y) & KEYGLSL) != 0;
+#include "clang/Basic/TokenKinds.def"
+  default:
+    break;
+  }
+  return false;
+}
+
 const char *tok::getObjCKeywordSpelling(ObjCKeywordKind Kind) {
   switch (Kind) {
 #define OBJC_AT_KEYWORD(X)                                                     \

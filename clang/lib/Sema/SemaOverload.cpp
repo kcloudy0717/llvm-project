@@ -33,6 +33,7 @@
 #include "clang/Sema/SemaAMDGPU.h"
 #include "clang/Sema/SemaARM.h"
 #include "clang/Sema/SemaCUDA.h"
+#include "clang/Sema/SemaGLSL.h"
 #include "clang/Sema/SemaHLSL.h"
 #include "clang/Sema/SemaInternal.h"
 #include "clang/Sema/SemaObjC.h"
@@ -2455,6 +2456,15 @@ static bool IsStandardConversion(Sema &S, Expr* From, QualType ToType,
   bool IncompatibleObjC = false;
   ImplicitConversionKind SecondICK = ICK_Identity;
   ImplicitConversionKind DimensionICK = ICK_Identity;
+  // GLSL converts int to uint, int and uint to float and to double, and
+  // float to double, of a scalar and of every element of a vector or a
+  // matrix, and nothing else: no bool, no narrowing, no scalar spread over a
+  // vector. What converts of the elements is the second conversion.
+  ImplicitConversionKind GLSLick = ICK_Identity;
+  if (S.getLangOpts().GLSL &&
+      !S.Context.hasSameUnqualifiedType(FromType, ToType) &&
+      !S.GLSL().isImplicitConversion(FromType, ToType, GLSLick))
+    return false;
   if (S.Context.hasSameUnqualifiedType(FromType, ToType)) {
     // The unqualified versions of the types are the same: there's no
     // conversion to do.
@@ -2579,6 +2589,10 @@ static bool IsStandardConversion(Sema &S, Expr* From, QualType ToType,
               ToType->isConvertibleToFixedPointType())) {
     SCS.Second = ICK_Fixed_Point_Conversion;
     FromType = ToType;
+  } else if (GLSLick != ICK_Identity) {
+    // The elements of a vector or a matrix of GLSL that convert.
+    SCS.Second = GLSLick;
+    FromType = ToType.getUnqualifiedType();
   } else {
     // No second conversion required.
     SCS.Second = ICK_Identity;

@@ -1129,6 +1129,21 @@ NumericLiteralParser::NumericLiteralParser(StringRef TokSpelling,
       continue;  // Success.
     case 'l':
     case 'L':
+      // FP Suffix for the double of GLSL: lf, LF, Lf and lF; the long double
+      // does not exist there, and a lone `l` is no suffix of a floating
+      // constant.
+      if (LangOpts.GLSL && isFPConstant) {
+        if (HasSize)
+          break;
+        if (s + 1 < ThisTokEnd && (s[1] == 'f' || s[1] == 'F')) {
+          HasSize = true;
+          ++s; // Eat both of them, the `f` or `F` too.
+          isLong = true;
+          continue; // Success.
+        }
+        break;
+      }
+
       if (HasSize)
         break;
       HasSize = true;

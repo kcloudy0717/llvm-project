@@ -1154,12 +1154,34 @@ static bool isConstructor(const Decl *ND) {
   return isa<CXXConstructorDecl>(ND);
 }
 
+/// Whether the keyword, or the pattern that begins with one, is suggested in
+/// the language. GLSL suggests its own words alone: the keywords of C++ are
+/// reserved words there, of no use to a shader.
+static bool suggestsKeyword(const Sema &SemaRef,
+                            const CodeCompletionResult &R) {
+  if (!SemaRef.getLangOpts().GLSL)
+    return true;
+  // The word a keyword is, or the one a pattern begins with.
+  StringRef Word;
+  if (R.Kind == CodeCompletionResult::RK_Keyword)
+    Word = R.Keyword;
+  else if (R.Kind == CodeCompletionResult::RK_Pattern && R.Pattern)
+    Word = StringRef(R.Pattern->getTypedText()).split(' ').first.rtrim(".");
+  else
+    return true;
+  const IdentifierInfo &II =
+      SemaRef.getPreprocessor().getIdentifierTable().get(Word);
+  return II.getTokenID() == tok::identifier ||
+         tok::isGLSLKeyword(II.getTokenID());
+}
+
 void ResultBuilder::MaybeAddResult(Result R, DeclContext *CurContext) {
   assert(!ShadowMaps.empty() && "Must enter into a results scope");
 
   if (R.Kind != Result::RK_Declaration) {
     // For non-declaration results, just add the result.
-    Results.push_back(R);
+    if (suggestsKeyword(SemaRef, R))
+      Results.push_back(R);
     return;
   }
 
@@ -1401,7 +1423,8 @@ void ResultBuilder::AddResult(Result R, DeclContext *CurContext,
                               bool IsAddressOfOperand = false) {
   if (R.Kind != Result::RK_Declaration) {
     // For non-declaration results, just add the result.
-    Results.push_back(R);
+    if (suggestsKeyword(SemaRef, R))
+      Results.push_back(R);
     return;
   }
 
@@ -1554,7 +1577,8 @@ void ResultBuilder::AddResult(Result R, DeclContext *CurContext,
 void ResultBuilder::AddResult(Result R) {
   assert(R.Kind != Result::RK_Declaration &&
          "Declaration results need more context");
-  Results.push_back(R);
+  if (suggestsKeyword(SemaRef, R))
+    Results.push_back(R);
 }
 
 /// Enter into a new scope.
@@ -2240,6 +2264,28 @@ static void AddOverrideResults(ResultBuilder &Results,
   }
 }
 
+/// The keywords of GLSL that C++ has not (`uniform`, `layout`, `flat`,
+/// `discard`, ...), the keywords of this version alone. Those that C++ has
+/// too (`if`, `struct`, `const`, ...) the lists of C++ name, and the rest of
+/// its keywords are reserved words, which no list of GLSL suggests.
+static void AddGLSLKeywordResults(Sema &SemaRef, ResultBuilder &Results) {
+  LangOptions CXX;
+  CXX.CPlusPlus = true;
+  CXX.CPlusPlus11 = true;
+  IdentifierTable &Idents = SemaRef.getPreprocessor().getIdentifierTable();
+  for (unsigned K = 0; K != tok::NUM_TOKENS; ++K) {
+    auto Kind = static_cast<tok::TokenKind>(K);
+    if (!tok::isGLSLKeyword(Kind))
+      continue;
+    const char *Spelling = tok::getKeywordSpelling(Kind);
+    IdentifierInfo &II = Idents.get(Spelling);
+    // A word of a later version is an identifier here.
+    if (II.getTokenID() != Kind || II.isKeyword(CXX))
+      continue;
+    Results.AddResult(CodeCompletionResult(Spelling));
+  }
+}
+
 /// Add language constructs that show up for "ordinary" names.
 static void
 AddOrdinaryNameResults(SemaCodeCompletion::ParserCompletionContext CCC,
@@ -2248,6 +2294,8 @@ AddOrdinaryNameResults(SemaCodeCompletion::ParserCompletionContext CCC,
   CodeCompletionBuilder Builder(Allocator, Results.getCodeCompletionTUInfo());
 
   typedef CodeCompletionResult Result;
+  if (SemaRef.getLangOpts().GLSL)
+    AddGLSLKeywordResults(SemaRef, Results);
   switch (CCC) {
   case SemaCodeCompletion::PCC_Namespace:
     if (SemaRef.getLangOpts().CPlusPlus) {

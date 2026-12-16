@@ -562,8 +562,9 @@ VectorType::VectorType(TypeClass tc, QualType vecType, unsigned nElements,
 }
 
 bool Type::isPackedVectorBoolType(const ASTContext &ctx) const {
-  // HLSL and Metal keep a whole element for each bool of a vector.
-  if (ctx.getLangOpts().HLSL || ctx.getLangOpts().Metal)
+  // HLSL, Metal and GLSL keep a whole element for each bool of a vector.
+  if (ctx.getLangOpts().HLSL || ctx.getLangOpts().Metal ||
+      ctx.getLangOpts().GLSL)
     return false;
   return isExtVectorBoolType();
 }

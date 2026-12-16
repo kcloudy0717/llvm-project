@@ -3456,7 +3456,7 @@ bool FunctionDecl::isImmediateFunction() const {
 
 bool FunctionDecl::isMain() const {
   return isNamed(this, "main") && !getLangOpts().Freestanding &&
-         !getLangOpts().HLSL &&
+         !getLangOpts().HLSL && !getLangOpts().GLSL &&
          (getDeclContext()->getRedeclContext()->isTranslationUnit() ||
           isExternC());
 }

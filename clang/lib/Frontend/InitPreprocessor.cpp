@@ -526,6 +526,67 @@ static void InitializeStandardPredefinedMacros(const TargetInfo &TI,
     return;
   }
 
+  // GLSL has macros of its own and none of C's.
+  if (LangOpts.GLSL) {
+    Builder.defineMacro("__VERSION__",
+                        Twine((unsigned)LangOpts.getGLSLVersion()));
+    if (LangOpts.GLSLES)
+      Builder.defineMacro("GL_es_profile", "1");
+    else {
+      Builder.defineMacro("GL_core_profile", "1");
+      Builder.defineMacro("GL_FRAGMENT_PRECISION_HIGH", "1");
+    }
+    // The shader is for Vulkan.
+    Builder.defineMacro("VULKAN", "100");
+    // The stage, under the name GL_EXT_spirv_intrinsics gives it.
+    switch (LangOpts.getGLSLStage()) {
+    case LangOptions::GLSL_StageTessControl:
+      Builder.defineMacro("GL_TESSELLATION_CONTROL_SHADER", "1");
+      break;
+    case LangOptions::GLSL_StageTessEvaluation:
+      Builder.defineMacro("GL_TESSELLATION_EVALUATION_SHADER", "1");
+      break;
+    case LangOptions::GLSL_StageGeometry:
+      Builder.defineMacro("GL_GEOMETRY_SHADER", "1");
+      break;
+    case LangOptions::GLSL_StageFragment:
+      Builder.defineMacro("GL_FRAGMENT_SHADER", "1");
+      break;
+    case LangOptions::GLSL_StageCompute:
+      Builder.defineMacro("GL_COMPUTE_SHADER", "1");
+      break;
+    case LangOptions::GLSL_StageRayGeneration:
+      Builder.defineMacro("GL_RAY_GENERATION_SHADER_EXT", "1");
+      break;
+    case LangOptions::GLSL_StageRayIntersect:
+      Builder.defineMacro("GL_INTERSECTION_SHADER_EXT", "1");
+      break;
+    case LangOptions::GLSL_StageRayAnyHit:
+      Builder.defineMacro("GL_ANY_HIT_SHADER_EXT", "1");
+      break;
+    case LangOptions::GLSL_StageRayClosestHit:
+      Builder.defineMacro("GL_CLOSEST_HIT_SHADER_EXT", "1");
+      break;
+    case LangOptions::GLSL_StageRayMiss:
+      Builder.defineMacro("GL_MISS_SHADER_EXT", "1");
+      break;
+    case LangOptions::GLSL_StageRayCallable:
+      Builder.defineMacro("GL_CALLABLE_SHADER_EXT", "1");
+      break;
+    case LangOptions::GLSL_StageTask:
+      Builder.defineMacro("GL_TASK_SHADER_EXT", "1");
+      break;
+    case LangOptions::GLSL_StageMesh:
+      Builder.defineMacro("GL_MESH_SHADER_EXT", "1");
+      break;
+    case LangOptions::GLSL_StageVertex:
+    case LangOptions::GLSL_StageUnset:
+      Builder.defineMacro("GL_VERTEX_SHADER", "1");
+      break;
+    }
+    return;
+  }
+
   // The version: metal3.1 is 310. A standard of one OS names the OS; a unified
   // one, Metal 3 and later, is written for every Apple OS.
   if (LangOpts.Metal) {

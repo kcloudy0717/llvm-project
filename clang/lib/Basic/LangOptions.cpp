@@ -156,6 +156,21 @@ void LangOptions::setLangDefaults(LangOptions &Opts, Language Lang,
     }
   }
 
+  Opts.GLSL = Lang == Language::GLSL;
+  if (Opts.GLSL) {
+    // glsl.h has the types every program uses without an #include.
+    if (Opts.IncludeDefaultHeader)
+      Includes.push_back("glsl.h");
+    // A standard of another language is an error, which leaves these unset.
+    if (Std.isGLSL()) {
+      Opts.GLSLVersion = *Std.getVersion();
+      Opts.GLSLES = Std.isGLSLES();
+    }
+    // A GLSL matrix has at most 4 rows and columns, and is clang's matrix type.
+    Opts.MatrixTypes = 1;
+    Opts.MaxMatrixDimension = 4;
+  }
+
   // Set OpenCL Version.
   Opts.OpenCL = Std.isOpenCL();
   switch (LangStd) {

@@ -5264,7 +5264,8 @@ defm ptrauth_block_descriptor_pointers : OptInCC1FFlag<"ptrauth-block-descriptor
 def fenable_matrix : Flag<["-"], "fenable-matrix">, Group<f_Group>,
     Visibility<[ClangOption, CC1Option]>,
     HelpText<"Enable matrix data type and related builtin functions">,
-    MarshallingInfoFlag<LangOpts<"MatrixTypes">, hlsl.KeyPath>;
+    MarshallingInfoFlag<LangOpts<"MatrixTypes">,
+                   "(LangOpts->HLSL || LangOpts->GLSL)">;
 
 def fmatrix_memory_layout_EQ : Joined<["-"], "fmatrix-memory-layout=">,
     Visibility<[ClangOption, CC1Option]>,
@@ -9301,6 +9302,13 @@ def finclude_default_header : Flag<["-"], "finclude-default-header">,
   HelpText<"Include default header file for OpenCL and HLSL">;
 def fdeclare_opencl_builtins : Flag<["-"], "fdeclare-opencl-builtins">,
   HelpText<"Add OpenCL builtin function declarations (experimental)">;
+
+def fshader_stage_EQ : Joined<["-"], "fshader-stage=">,
+  HelpText<"Shader stage of a GLSL input: vertex, tesscontrol, tessevaluation, geometry, fragment, compute, raygen, intersect, anyhit, closesthit, miss, callable, task or mesh">,
+  Values<"vertex,vert,tesscontrol,tesc,tessevaluation,tese,geometry,geom,fragment,frag,compute,comp,raygen,rgen,intersect,rint,anyhit,rahit,closesthit,rchit,miss,rmiss,callable,rcall,task,mesh">,
+  NormalizedValuesScope<"LangOptions">,
+  NormalizedValues<["GLSL_StageVertex", "GLSL_StageVertex", "GLSL_StageTessControl", "GLSL_StageTessControl", "GLSL_StageTessEvaluation", "GLSL_StageTessEvaluation", "GLSL_StageGeometry", "GLSL_StageGeometry", "GLSL_StageFragment", "GLSL_StageFragment", "GLSL_StageCompute", "GLSL_StageCompute", "GLSL_StageRayGeneration", "GLSL_StageRayGeneration", "GLSL_StageRayIntersect", "GLSL_StageRayIntersect", "GLSL_StageRayAnyHit", "GLSL_StageRayAnyHit", "GLSL_StageRayClosestHit", "GLSL_StageRayClosestHit", "GLSL_StageRayMiss", "GLSL_StageRayMiss", "GLSL_StageRayCallable", "GLSL_StageRayCallable", "GLSL_StageTask", "GLSL_StageMesh"]>,
+  MarshallingInfoEnum<LangOpts<"GLSLStage">, "GLSL_StageUnset">;
 
 def fhlsl_strict_availability : Flag<["-"], "fhlsl-strict-availability">,
   HelpText<"Enables strict availability diagnostic mode for HLSL built-in functions.">,

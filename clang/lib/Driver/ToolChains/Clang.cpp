@@ -19,9 +19,12 @@
 #include "PS4CPU.h"
 #include "ToolChains/Cuda.h"
 #include "clang/Basic/CLWarnings.h"
+#include "clang/Basic/CharInfo.h"
 #include "clang/Basic/CodeGenOptions.h"
+#include "clang/Basic/GLSLShaderStage.h"
 #include "clang/Basic/HeaderInclude.h"
 #include "clang/Basic/LangOptions.h"
+#include "clang/Basic/LangStandard.h"
 #include "clang/Basic/MakeSupport.h"
 #include "clang/Basic/ObjCRuntime.h"
 #include "clang/Basic/TargetID.h"
@@ -4112,6 +4115,104 @@ static void RenderMetalOptions(ArgStringList &CmdArgs, types::ID InputType) {
   CmdArgs.push_back("-finclude-default-header");
 }
 
+/// A #version directive: its number, and whether it is one of OpenGL ES.
+struct GLSLVersion {
+  unsigned Number;
+  bool ES;
+};
+
+/// The #version directive of a GLSL file. It has to come before anything but
+/// comments and white space, so the scan stops at the first other thing. The
+/// driver has no lexer: this is text.
+static std::optional<GLSLVersion> readGLSLVersion(llvm::StringRef Source) {
+  Source.consume_front("\xEF\xBB\xBF");
+  Source = glslSkipWhiteSpaceAndComments(Source);
+  if (!Source.consume_front("#"))
+    return std::nullopt;
+  Source = Source.ltrim(" \t");
+  if (!Source.consume_front("version"))
+    return std::nullopt;
+  Source = Source.ltrim(" \t");
+  GLSLVersion Version{0, false};
+  unsigned Digits = 0;
+  while (!Source.empty() &&
+         std::isdigit(static_cast<unsigned char>(Source.front()))) {
+    Version.Number = Version.Number * 10 + (Source.front() - '0');
+    ++Digits;
+    Source = Source.drop_front();
+  }
+  if (Digits == 0)
+    return std::nullopt;
+  Source = Source.ltrim(" \t");
+  Version.ES = Source.starts_with("es") &&
+               (Source.size() == 2 ||
+                !std::isalpha(static_cast<unsigned char>(Source[2])));
+  return Version;
+}
+
+/// A GLSL file says of itself what the compiler has to know before it reads a
+/// token: its shader stage and its version.
+///
+/// The stage is the one of -fshader-stage, else the one of #pragma
+/// shader_stage(), else the one of the file's extension, as in glslc. The
+/// version is the file's #version directive; a -std of another version is an
+/// error, and without either the file has no version.
+static void RenderGLSLOptions(const Driver &D, const ArgList &Args,
+                              ArgStringList &CmdArgs, const InputInfo &Input) {
+  if (!types::isGLSL(Input.getType()))
+    return;
+  // glsl.h has the types every program uses without an #include.
+  CmdArgs.push_back("-finclude-default-header");
+
+  std::optional<GLSLVersion> Version;
+  LangOptions::GLSLShaderStage StageOfPragma = LangOptions::GLSL_StageUnset;
+  if (Input.isFilename()) {
+    if (auto Buffer = D.getVFS().getBufferForFile(Input.getFilename())) {
+      Version = readGLSLVersion((*Buffer)->getBuffer());
+      StageOfPragma = readGLSLShaderStagePragma((*Buffer)->getBuffer());
+    }
+  }
+
+  if (const Arg *A = Args.getLastArg(options::OPT_fshader_stage_EQ)) {
+    A->renderAsInput(Args, CmdArgs);
+  } else {
+    LangOptions::GLSLShaderStage Stage =
+        getGLSLShaderStageOfFile(Input.getFilename());
+    if (Stage == LangOptions::GLSL_StageUnset)
+      Stage = StageOfPragma;
+    if (Stage == LangOptions::GLSL_StageUnset) {
+      // glslc refuses the file. It is read as a vertex shader all the same.
+      Stage = LangOptions::GLSL_StageVertex;
+      if (Input.isFilename())
+        D.Diag(diag::warn_drv_glsl_stage_unknown) << Input.getFilename();
+    }
+    CmdArgs.push_back(Args.MakeArgString(Twine("-fshader-stage=") +
+                                         getGLSLShaderStageName(Stage)));
+  }
+
+  auto Std = llvm::find_if(CmdArgs, [](const char *A) {
+    return llvm::StringRef(A).starts_with("-std=");
+  });
+  if (!Version) {
+    if (Std == CmdArgs.end() && Input.isFilename())
+      D.Diag(diag::err_drv_glsl_version_required) << Input.getFilename();
+    return;
+  }
+  std::string FileStd =
+      (Twine("glsl") + Twine(Version->Number) + (Version->ES ? "es" : ""))
+          .str();
+  // A number the compiler does not know is its error to report.
+  if (!LangStandard::getLangStandardForName(FileStd))
+    return;
+  FileStd.insert(0, "-std=");
+  if (Std == CmdArgs.end()) {
+    CmdArgs.push_back(Args.MakeArgString(FileStd));
+  } else if (FileStd != *Std) {
+    D.Diag(diag::err_drv_glsl_version_conflict)
+        << *Std << (Twine(Version->Number) + (Version->ES ? " es" : "")).str();
+  }
+}
+
 static void RenderOpenACCOptions(const Driver &D, const ArgList &Args,
                                  ArgStringList &CmdArgs, types::ID InputType) {
   if (!Args.hasArg(options::OPT_fopenacc))
@@ -7554,6 +7655,9 @@ void Clang::ConstructJob(Compilation &C, const JobAction &JA,
 
   // Forward the options of Metal to -cc1
   RenderMetalOptions(CmdArgs, InputType);
+
+  // Forward the options of GLSL to -cc1
+  RenderGLSLOptions(D, Args, CmdArgs, Input);
 
   // Forward OpenACC options to -cc1
   RenderOpenACCOptions(D, Args, CmdArgs, InputType);

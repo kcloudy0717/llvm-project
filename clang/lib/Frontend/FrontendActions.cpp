@@ -896,6 +896,7 @@ void PrintPreambleAction::ExecuteAction() {
   case Language::HIP:
   case Language::HLSL:
   case Language::Metal:
+  case Language::GLSL:
     break;
 
   case Language::Unknown:

@@ -16,8 +16,10 @@
 #include "clang/Basic/CharInfo.h"
 #include "clang/Basic/DirectoryEntry.h"
 #include "clang/Basic/FileManager.h"
+#include "clang/Basic/GLSLShaderStage.h"
 #include "clang/Basic/IdentifierTable.h"
 #include "clang/Basic/LangOptions.h"
+#include "clang/Basic/LangStandard.h"
 #include "clang/Basic/Module.h"
 #include "clang/Basic/SourceLocation.h"
 #include "clang/Basic/SourceManager.h"
@@ -1449,6 +1451,10 @@ void Preprocessor::HandleDirective(Token &Result) {
     case tok::pp_line:
       return HandleLineDirective();
 
+    // GLSL: the version of the shader.
+    case tok::pp_version:
+      return HandleVersionDirective(Introducer.getLocation());
+
     // C99 6.10.5 - Error Directive.
     case tok::pp_error:
       return HandleUserDiagnosticDirective(Result, false);
@@ -1671,6 +1677,72 @@ void Preprocessor::HandleLineDirective() {
   if (Callbacks)
     Callbacks->FileChanged(CurLexer->getSourceLocation(),
                            PPCallbacks::RenameFile, FileKind);
+}
+
+/// Handle #version: `#version number`, or `#version number profile`.
+///
+/// The driver reads the directive to tell the compiler the standard of the
+/// file, so what is left is to see that the file agrees with it. No macro is
+/// expanded on the line of the directive, as GLSL has it.
+void Preprocessor::HandleVersionDirective(SourceLocation Loc) {
+  Token NumberTok;
+  LexUnexpandedToken(NumberTok);
+  SmallString<16> NumberBuffer;
+  llvm::StringRef Number = getSpelling(NumberTok, NumberBuffer);
+  unsigned Value = 0;
+  if (!NumberTok.is(tok::numeric_constant) || Number.empty() ||
+      !llvm::all_of(Number, [](char C) { return isDigit(C); }) ||
+      Number.getAsInteger(10, Value)) {
+    Diag(NumberTok, diag::err_pp_glsl_version_number);
+    DiscardUntilEndOfDirective();
+    return;
+  }
+
+  // The profile ends the line, unless the line ended with the number: then
+  // the end of it is read already, and nothing is left to look for.
+  bool ES = false;
+  Token ProfileTok;
+  LexUnexpandedToken(ProfileTok);
+  if (ProfileTok.isNot(tok::eod)) {
+    if (ProfileTok.is(tok::identifier)) {
+      StringRef Profile = getSpelling(ProfileTok);
+      if (Profile == "es") {
+        ES = true;
+        if (Value != 310 && Value != 320)
+          Diag(ProfileTok, diag::err_pp_glsl_version_es_unsupported);
+      } else if (Profile != "core") {
+        Diag(ProfileTok, Profile == "compatibility"
+                             ? diag::err_pp_glsl_version_compatibility
+                             : diag::err_pp_glsl_version_bad_profile);
+      }
+      if (Value < 150)
+        Diag(ProfileTok, diag::err_pp_glsl_version_profile_before_150);
+    }
+    CheckEndOfDirective("version");
+  }
+
+  // It has to come before anything but comments and white space of the shader.
+  bool First = SourceMgr.isInMainFile(Loc);
+  if (First) {
+    bool Invalid = false;
+    StringRef Shader =
+        SourceMgr.getBufferData(SourceMgr.getFileID(Loc), &Invalid);
+    First = !Invalid && glslSkipWhiteSpaceAndComments(
+                            Shader.take_front(SourceMgr.getFileOffset(Loc)))
+                            .empty();
+  }
+  if (!First)
+    Diag(Loc, diag::err_pp_glsl_version_not_first);
+
+  // The version of the file is the standard it is compiled as.
+  if (Value != static_cast<unsigned>(LangOpts.getGLSLVersion()) ||
+      ES != LangOpts.GLSLES) {
+    Diag(Loc, diag::err_pp_glsl_version_mismatch)
+        << (Twine(Value) + (ES ? " es" : "")).str()
+        << LangStandard::getLangStandardForKind(
+               static_cast<LangStandard::Kind>(LangOpts.LangStd))
+               .getName();
+  }
 }
 
 /// ReadLineMarkerFlags - Parse and validate any flags at the end of a GNU line

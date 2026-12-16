@@ -262,6 +262,11 @@ ENUM_LANGOPT(MetalVersion, MetalLangStd, 16, Metal_Unset, NotCompatible, "Metal 
 LANGOPT(MetalMacOS, 1, 0, NotCompatible, "The Metal standard is one of macOS")
 LANGOPT(MetalIOS, 1, 0, NotCompatible, "The Metal standard is one of iOS")
 
+LANGOPT(GLSL, 1, 0, NotCompatible, "GLSL")
+ENUM_LANGOPT(GLSLVersion, GLSLLangStd, 16, GLSL_Unset, NotCompatible, "GLSL Version")
+LANGOPT(GLSLES, 1, 0, NotCompatible, "The GLSL standard is one of OpenGL ES")
+ENUM_LANGOPT(GLSLStage, GLSLShaderStage, 4, GLSL_StageUnset, NotCompatible, "The shader stage of a GLSL translation unit")
+
 LANGOPT(EmitLogicalPointer, 1, 0, NotCompatible, "Allow emitting structured GEP/alloca intrinsics instead of normal GEP/alloca instructions.")
 
 LANGOPT(CUDAIsDevice      , 1, 0, NotCompatible, "compiling for CUDA device")

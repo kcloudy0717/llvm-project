@@ -825,6 +825,20 @@ def err_pp_line_digit_sequence : Error<
   "%select{#line|GNU line marker}0 directive requires a simple digit sequence">;
 def err_pp_linemarker_requires_integer : Error<
   "line marker directive requires a positive integer argument">;
+def err_pp_glsl_version_number : Error<
+  "'#version' : must be followed by a version number">;
+def err_pp_glsl_version_bad_profile : Error<
+  "'#version' : bad profile name; use es, core, or compatibility">;
+def err_pp_glsl_version_es_unsupported : Error<
+  "'#version' : only version 310 and 320 support the es profile">;
+def err_pp_glsl_version_profile_before_150 : Error<
+  "'#version' : versions before 150 do not allow a profile">;
+def err_pp_glsl_version_compatibility : Error<
+  "#version: compilation for Vulkan does not support the compatibility profile">;
+def err_pp_glsl_version_not_first : Error<
+  "'#version' : must occur first in shader">;
+def err_pp_glsl_version_mismatch : Error<
+  "#version %0 does not agree with the standard the file is compiled as, %1">;
 def err_pp_linemarker_invalid_filename : Error<
   "invalid filename for line marker directive">;
 def err_pp_linemarker_invalid_flag : Error<

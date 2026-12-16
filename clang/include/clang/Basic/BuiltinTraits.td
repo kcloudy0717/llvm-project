@@ -42,8 +42,11 @@ def KEYFIXEDPOINT : TokenKey<0x10000000>;
 def KEYDEFERTS : TokenKey<0x20000000>;
 def KEYNOHLSL : TokenKey<0x40000000>;
 def KEYMETAL : TokenKey<0x80000000>;
+// The thirty-two bits of an unsigned are taken, so this one is beyond them:
+// TokenKey is 64 bits wide.
+def KEYGLSL : TokenKey<0x100000000>;
 
-def KEYMAX : TokenKey<KEYMETAL.Value>;
+def KEYMAX : TokenKey<KEYGLSL.Value>;
 def KEYALLCXX : TokenKey<!or(KEYCXX.Value, KEYCXX11.Value, KEYCXX20.Value)>;
 def KEYALL : TokenKey<!and(!or(KEYMAX.Value, !sub(KEYMAX.Value, 1)),
                            !xor(KEYNOMS18.Value, -1),

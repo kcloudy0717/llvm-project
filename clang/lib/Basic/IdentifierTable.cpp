@@ -165,6 +165,8 @@ static KeywordStatus getKeywordStatusHelper(const LangOptions &LangOpts,
     return LangOpts.HLSL ? KS_Enabled : KS_Unknown;
   case KEYMETAL:
     return LangOpts.Metal ? KS_Enabled : KS_Unknown;
+  case KEYGLSL:
+    return LangOpts.GLSL ? KS_Enabled : KS_Unknown;
   case KEYNOCXX:
     // This is enabled in all non-C++ modes, but might be enabled for other
     // reasons as well.
@@ -184,7 +186,7 @@ static KeywordStatus getKeywordStatusHelper(const LangOptions &LangOpts,
 }
 
 KeywordStatus clang::getKeywordStatus(const LangOptions &LangOpts,
-                                      unsigned Flags) {
+                                      uint64_t Flags) {
   // KEYALL means always enabled, so special case this one.
   if (Flags == KEYALL) return KS_Enabled;
   // These are tests that need to 'always win', as they are special in that they
@@ -198,11 +200,9 @@ KeywordStatus clang::getKeywordStatus(const LangOptions &LangOpts,
   KeywordStatus CurStatus = KS_Unknown;
 
   while (Flags != 0) {
-    unsigned CurFlag = Flags & ~(Flags - 1);
+    TokenKey CurFlag = static_cast<TokenKey>(Flags & ~(Flags - 1));
     Flags = Flags & ~CurFlag;
-    CurStatus = std::max(
-        CurStatus,
-        getKeywordStatusHelper(LangOpts, static_cast<TokenKey>(CurFlag)));
+    CurStatus = std::max(CurStatus, getKeywordStatusHelper(LangOpts, CurFlag));
   }
 
   if (CurStatus == KS_Unknown)
@@ -210,7 +210,7 @@ KeywordStatus clang::getKeywordStatus(const LangOptions &LangOpts,
   return CurStatus;
 }
 
-static bool IsKeywordInCpp(unsigned Flags) {
+static bool IsKeywordInCpp(uint64_t Flags) {
   return (Flags & (KEYCXX | KEYCXX11 | KEYCXX20 | BOOLSUPPORT | WCHARSUPPORT |
                    CHAR8SUPPORT)) != 0;
 }
@@ -240,9 +240,9 @@ static unsigned standardReservingForMetal(StringRef Keyword, bool IOS) {
 /// AddKeyword - This method is used to associate a token ID with specific
 /// identifiers because they are language keywords.  This causes the lexer to
 /// automatically map matching identifiers to specialized token codes.
-static void AddKeyword(StringRef Keyword,
-                       tok::TokenKind TokenCode, unsigned Flags,
-                       const LangOptions &LangOpts, IdentifierTable &Table) {
+static void AddKeyword(StringRef Keyword, tok::TokenKind TokenCode,
+                       uint64_t Flags, const LangOptions &LangOpts,
+                       IdentifierTable &Table) {
   // A word that only a later standard of Metal reserved is an identifier
   // before that standard.
   if (LangOpts.Metal && Flags == KEYMETAL) {
@@ -482,6 +482,7 @@ tok::PPKeywordKind IdentifierInfo::getPPKeywordID() const {
   CASE( 7, 'd', 'f', defined);
   CASE( 7, 'e', 'i', elifdef);
   CASE( 7, 'i', 'c', include);
+  CASE( 7, 'v', 'r', version);
   CASE( 7, 'w', 'r', warning);
 
   CASE( 8, 'e', 'i', elifndef);
@@ -863,7 +864,7 @@ IdentifierTable::getFutureCompatDiagKind(const IdentifierInfo &II,
                                          const LangOptions &LangOpts) {
   assert(II.isFutureCompatKeyword() && "diagnostic should not be needed");
 
-  constexpr llvm::EnumStringDef<uint32_t> FlagsDefs[] = {
+  constexpr llvm::EnumStringDef<uint64_t> FlagsDefs[] = {
 #define KEYWORD(NAME, FLAGS) {{#NAME}, FLAGS},
 #include "clang/Basic/TokenKinds.def"
 #undef KEYWORD
@@ -871,7 +872,7 @@ IdentifierTable::getFutureCompatDiagKind(const IdentifierInfo &II,
   static constexpr auto FlagsData = BUILD_ENUM_STRINGS(FlagsDefs);
   const auto *Entry = llvm::EnumStrings(FlagsData).fromString(II.getName());
   assert(Entry && "future compat keyword should be in keyword list");
-  uint32_t Flags = Entry->value();
+  uint64_t Flags = Entry->value();
 
   if (LangOpts.CPlusPlus) {
     if ((Flags & KEYCXX11) == KEYCXX11)

@@ -408,6 +408,60 @@ LANGSTANDARD(ios_metal24, "ios-metal2.4",
              CPlusPlus14,
              240)
 
+// GLSL
+//
+// The version of a GLSL standard is the number of its #version directive
+// (4.50 is 450, and 3.10 ES is 310). These are the versions of Vulkan: 1.40 to
+// 4.60, and 3.10 to 3.20 ES.
+LANGSTANDARD(glsl140, "glsl140",
+             GLSL, "OpenGL Shading Language 1.40",
+             LineComment | GLSL | CPlusPlus | CPlusPlus11, 140)
+
+LANGSTANDARD(glsl150, "glsl150",
+             GLSL, "OpenGL Shading Language 1.50",
+             LineComment | GLSL | CPlusPlus | CPlusPlus11, 150)
+
+LANGSTANDARD(glsl330, "glsl330",
+             GLSL, "OpenGL Shading Language 3.30",
+             LineComment | GLSL | CPlusPlus | CPlusPlus11, 330)
+
+LANGSTANDARD(glsl400, "glsl400",
+             GLSL, "OpenGL Shading Language 4.00",
+             LineComment | GLSL | CPlusPlus | CPlusPlus11, 400)
+
+LANGSTANDARD(glsl410, "glsl410",
+             GLSL, "OpenGL Shading Language 4.10",
+             LineComment | GLSL | CPlusPlus | CPlusPlus11, 410)
+
+LANGSTANDARD(glsl420, "glsl420",
+             GLSL, "OpenGL Shading Language 4.20",
+             LineComment | GLSL | CPlusPlus | CPlusPlus11, 420)
+
+LANGSTANDARD(glsl430, "glsl430",
+             GLSL, "OpenGL Shading Language 4.30",
+             LineComment | GLSL | CPlusPlus | CPlusPlus11, 430)
+
+LANGSTANDARD(glsl440, "glsl440",
+             GLSL, "OpenGL Shading Language 4.40",
+             LineComment | GLSL | CPlusPlus | CPlusPlus11, 440)
+
+LANGSTANDARD(glsl450, "glsl450",
+             GLSL, "OpenGL Shading Language 4.50",
+             LineComment | GLSL | CPlusPlus | CPlusPlus11, 450)
+
+LANGSTANDARD(glsl460, "glsl460",
+             GLSL, "OpenGL Shading Language 4.60",
+             LineComment | GLSL | CPlusPlus | CPlusPlus11, 460)
+
+// The standards of OpenGL ES.
+LANGSTANDARD(glsl310es, "glsl310es",
+             GLSL, "OpenGL ES Shading Language 3.10",
+             LineComment | GLSL | GLSLES | CPlusPlus | CPlusPlus11, 310)
+
+LANGSTANDARD(glsl320es, "glsl320es",
+             GLSL, "OpenGL ES Shading Language 3.20",
+             LineComment | GLSL | GLSLES | CPlusPlus | CPlusPlus11, 320)
+
 
 #undef LANGSTANDARD
 #undef LANGSTANDARD_ALIAS

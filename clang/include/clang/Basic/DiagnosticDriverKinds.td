@@ -929,6 +929,13 @@ def err_drv_hlsl_16bit_types_unsupported: Error<
   "'%0' option requires target HLSL Version >= 2018%select{| and shader model >= 6.2}1, but HLSL Version is '%2'%select{| and shader model is '%3'}1">;
 def err_drv_hlsl_bad_shader_unsupported : Error<
   "%select{shader model|Vulkan environment|shader stage}0 '%1' in target '%2' is invalid for HLSL code generation">;
+def err_drv_glsl_version_conflict : Error<
+  "invalid argument '%0': the file's #version directive says %1">;
+def err_drv_glsl_version_required : Error<
+  "no #version directive in '%0', and no -std= to compile it with">;
+def warn_drv_glsl_stage_unknown : Warning<
+  "the shader stage of '%0' is not known: neither -fshader-stage nor "
+  "#pragma shader_stage() names it, so it is compiled as a vertex shader">;
 def warn_drv_dxc_missing_dxv : Warning<
   "dxv not found; resulting DXIL will not be validated or signed for use in "
   "release environment">, InGroup<DXILValidation>;

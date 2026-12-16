@@ -43,6 +43,8 @@ StringRef clang::languageToString(Language L) {
     return "HLSL";
   case Language::Metal:
     return "Metal";
+  case Language::GLSL:
+    return "GLSL";
   }
 
   llvm_unreachable("unhandled language kind");
@@ -121,6 +123,8 @@ LangStandard::Kind clang::getDefaultLanguageStandard(clang::Language Lang,
     return LangStandard::lang_hlsl2021;
   case Language::Metal:
     return LangStandard::lang_metal40;
+  case Language::GLSL:
+    return LangStandard::lang_glsl460;
   }
   llvm_unreachable("unhandled Language kind!");
 }

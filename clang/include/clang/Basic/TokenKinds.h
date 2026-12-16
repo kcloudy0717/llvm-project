@@ -21,8 +21,9 @@
 
 namespace clang {
 
-/// Constants for TokenKinds.def
-enum TokenKey : unsigned {
+/// Constants for TokenKinds.def. A 64-bit type: the flags of the languages
+/// together take more than 32 bits.
+enum TokenKey : uint64_t {
 #define EMIT_TOKENKEY
 #include "clang/Basic/BuiltinTraits.inc"
 };

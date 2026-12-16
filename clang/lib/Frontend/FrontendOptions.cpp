@@ -36,6 +36,9 @@ InputKind FrontendOptions::getInputKindForExtension(StringRef Extension) {
       .Cases({"ll", "bc"}, Language::LLVM_IR)
       .Case("hlsl", Language::HLSL)
       .Case("metal", Language::Metal)
+      .Cases({"glsl", "vert", "tesc", "tese", "geom", "frag", "comp", "rgen",
+              "rint", "rahit", "rchit", "rmiss", "rcall", "task", "mesh"},
+             Language::GLSL)
       .Cases({"cir", "cirbc"}, Language::CIR)
       .Default(Language::Unknown);
 }

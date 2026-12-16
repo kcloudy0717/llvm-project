@@ -42,6 +42,7 @@ enum class Language : uint8_t {
   HIP,
   HLSL,
   Metal,
+  GLSL,
   ///@}
 };
 StringRef languageToString(Language L);
@@ -71,7 +72,10 @@ enum LangFeatures {
   /// `metal3.1` and later, carry neither this nor MetalIOS.
   MetalMacOS = (1 << 20),
   /// The Metal standard is one of iOS (`ios-metal2.4`).
-  MetalIOS = (1 << 21)
+  MetalIOS = (1 << 21),
+  GLSL = (1 << 22),
+  /// The GLSL standard is one of OpenGL ES (`glsl310es`).
+  GLSLES = (1 << 23)
 };
 
 /// LangStandard - Information about the properties of a particular language
@@ -174,6 +178,12 @@ public:
 
   /// isMetalIOS - The Metal standard is one of iOS.
   bool isMetalIOS() const { return Flags & MetalIOS; }
+
+  /// isGLSL - Language is a GLSL variant.
+  bool isGLSL() const { return Flags & GLSL; }
+
+  /// isGLSLES - The GLSL standard is one of OpenGL ES.
+  bool isGLSLES() const { return Flags & GLSLES; }
 
   static Kind getLangKind(StringRef Name);
   static Kind getHLSLLangKind(StringRef Name);

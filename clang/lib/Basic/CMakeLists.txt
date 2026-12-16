@@ -70,6 +70,7 @@ add_clang_library(clangBasic
   DiagnosticOptions.cpp
   FileEntry.cpp
   FileManager.cpp
+  GLSLShaderStage.cpp
   IdentifierTable.cpp
   LangOptions.cpp
   LangStandards.cpp

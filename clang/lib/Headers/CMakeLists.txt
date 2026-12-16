@@ -110,6 +110,16 @@ set(hlsl_files
   ${hlsl_subdir_files}
   )
 
+set(glsl_h
+  glsl.h
+  )
+set(glsl_subdir_files
+  )
+set(glsl_files
+  ${glsl_h}
+  ${glsl_subdir_files}
+  )
+
 set(loongarch_files
   larchintrin.h
   lasxintrin.h
@@ -484,7 +494,8 @@ endfunction(clang_generate_header)
 # Copy header files from the source directory to the build directory
 foreach( f ${files} ${cuda_wrapper_files} ${cuda_wrapper_bits_files}
            ${cuda_wrapper_utility_files} ${ppc_wrapper_files} ${openmp_wrapper_files}
-           ${zos_wrapper_files} ${hlsl_files} ${llvm_libc_wrapper_files}
+           ${zos_wrapper_files} ${hlsl_files} ${glsl_files}
+           ${llvm_libc_wrapper_files}
            ${llvm_offload_wrapper_files} ${gpu_hip_wrapper_files})
   copy_header_to_output_dir(${CMAKE_CURRENT_SOURCE_DIR} ${f})
 endforeach( f )
@@ -581,6 +592,7 @@ add_dependencies("clang-resource-headers"
                  "hexagon-resource-headers"
                  "hip-resource-headers"
                  "hlsl-resource-headers"
+                 "glsl-resource-headers"
                  "loongarch-resource-headers"
                  "mips-resource-headers"
                  "ppc-resource-headers"
@@ -620,6 +632,7 @@ add_header_target("gpu-resource-headers" "${gpu_files};${gpu_hip_wrapper_files}"
 
 # Other header groupings
 add_header_target("hlsl-resource-headers" "${hlsl_files};${hlsl_generated_files}")
+add_header_target("glsl-resource-headers" ${glsl_files})
 add_header_target("spirv-resource-headers" ${spirv_files})
 add_header_target("opencl-resource-headers" ${opencl_files})
 add_header_target("llvm-libc-resource-headers" ${llvm_libc_wrapper_files})
@@ -848,6 +861,18 @@ install(
   COMPONENT hlsl-resource-headers)
 
 install(
+  FILES ${glsl_h}
+  DESTINATION ${header_install_dir}
+  COMPONENT glsl-resource-headers)
+
+if(glsl_subdir_files)
+  install(
+    FILES ${glsl_subdir_files}
+    DESTINATION ${header_install_dir}/glsl
+    COMPONENT glsl-resource-headers)
+endif()
+
+install(
   FILES ${spirv_files}
   DESTINATION ${header_install_dir}
   EXCLUDE_FROM_ALL
@@ -941,6 +966,9 @@ if (NOT LLVM_ENABLE_IDE)
   add_llvm_install_targets(install-hlsl-resource-headers
                            DEPENDS hlsl-resource-headers
                            COMPONENT hlsl-resource-headers)
+  add_llvm_install_targets(install-glsl-resource-headers
+                           DEPENDS glsl-resource-headers
+                           COMPONENT glsl-resource-headers)
   add_llvm_install_targets(install-opencl-resource-headers
                            DEPENDS opencl-resource-headers
                            COMPONENT opencl-resource-headers)

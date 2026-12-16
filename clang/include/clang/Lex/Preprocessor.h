@@ -2924,6 +2924,7 @@ private:
   void HandleIdentSCCSDirective(Token &Tok);
   void HandleMacroPublicDirective(Token &Tok);
   void HandleMacroPrivateDirective();
+  void HandleVersionDirective(SourceLocation Loc);
 
   /// An additional notification that can be produced by a header inclusion or
   /// import to tell the parser what happened.

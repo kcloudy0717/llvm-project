@@ -224,6 +224,45 @@ public:
     Metal_410 = 410,
   };
 
+  /// The version of GLSL, the number of its #version directive: 4.50 is 450,
+  /// and 3.10 ES is 310 (the versions of OpenGL ES are below every desktop one
+  /// from 1.50 on, so the number alone tells them apart).
+  enum GLSLLangStd {
+    GLSL_Unset = 0,
+    GLSL_140 = 140,
+    GLSL_150 = 150,
+    GLSL_310ES = 310,
+    GLSL_320ES = 320,
+    GLSL_330 = 330,
+    GLSL_400 = 400,
+    GLSL_410 = 410,
+    GLSL_420 = 420,
+    GLSL_430 = 430,
+    GLSL_440 = 440,
+    GLSL_450 = 450,
+    GLSL_460 = 460,
+  };
+
+  /// The shader stage a GLSL translation unit is compiled for. The built-in
+  /// variables and the rules that depend on the stage follow it.
+  enum GLSLShaderStage {
+    GLSL_StageUnset = 0,
+    GLSL_StageVertex,
+    GLSL_StageTessControl,
+    GLSL_StageTessEvaluation,
+    GLSL_StageGeometry,
+    GLSL_StageFragment,
+    GLSL_StageCompute,
+    GLSL_StageRayGeneration,
+    GLSL_StageRayIntersect,
+    GLSL_StageRayAnyHit,
+    GLSL_StageRayClosestHit,
+    GLSL_StageRayMiss,
+    GLSL_StageRayCallable,
+    GLSL_StageTask,
+    GLSL_StageMesh,
+  };
+
   /// Clang versions with different platform ABI conformance.
   enum class ClangABI {
 #define ABI_VER_MAJOR_MINOR(Major, Minor) Ver##Major##_##Minor,

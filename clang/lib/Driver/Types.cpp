@@ -330,6 +330,8 @@ bool types::isHLSL(ID Id) { return Id == TY_HLSL; }
 
 bool types::isMetal(ID Id) { return Id == TY_Metal; }
 
+bool types::isGLSL(ID Id) { return Id == TY_GLSL; }
+
 bool types::isSrcFile(ID Id) {
   return Id != TY_Object && getPreprocessedType(Id) != TY_INVALID;
 }
@@ -406,6 +408,23 @@ types::ID types::lookupTypeForExtension(llvm::StringRef Ext) {
       .Case("cxxm", TY_CXXModule)
       .Case("hlsl", TY_HLSL)
       .Case("metal", TY_Metal)
+      // The extensions of GLSL name its shader stages; the stage is read from
+      // the extension where the shader is compiled for one.
+      .Case("glsl", TY_GLSL)
+      .Case("vert", TY_GLSL)
+      .Case("tesc", TY_GLSL)
+      .Case("tese", TY_GLSL)
+      .Case("geom", TY_GLSL)
+      .Case("frag", TY_GLSL)
+      .Case("comp", TY_GLSL)
+      .Case("rgen", TY_GLSL)
+      .Case("rint", TY_GLSL)
+      .Case("rahit", TY_GLSL)
+      .Case("rchit", TY_GLSL)
+      .Case("rmiss", TY_GLSL)
+      .Case("rcall", TY_GLSL)
+      .Case("task", TY_GLSL)
+      .Case("mesh", TY_GLSL)
       .Default(TY_INVALID);
 }
 

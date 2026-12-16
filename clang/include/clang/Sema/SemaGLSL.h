@@ -110,6 +110,10 @@ public:
   ExprResult ActOnSubscript(Expr *Base, SourceLocation LLoc, Expr *Index,
                             SourceLocation RLoc);
 
+  /// Whether \p D is of an extension the shader did not ask for with
+  /// #extension, which is said at \p Loc then.
+  bool checkExtension(Sema &S, NamedDecl *D, SourceLocation Loc);
+
   /// The identifier of a qualifier of `layout(...)`, which names no variable.
   Expr *ActOnLayoutIdentifier(Scope *S, IdentifierInfo *Name,
                               SourceLocation NameLoc);
@@ -134,8 +138,10 @@ public:
   /// gathered.
   void handleListQualifier(Decl *D, const ParsedAttr &Qualifier);
 
-  /// Whether a type qualifier of GLSL is among the attributes of \p DS.
-  static bool hasQualifier(const DeclSpec &DS);
+  /// Whether \p Attribute is a type qualifier of GLSL, and whether one is
+  /// among \p Attributes.
+  static bool isQualifier(const ParsedAttr &Attribute);
+  static bool hasQualifier(const ParsedAttributesView &Attributes);
 
   /// A block of GLSL that names no instance, `uniform Camera { ... };`: its
   /// members are reached without one, as the members of an anonymous union

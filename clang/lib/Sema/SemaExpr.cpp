@@ -236,6 +236,10 @@ bool Sema::DiagnoseUseOfDecl(NamedDecl *D, ArrayRef<SourceLocation> Locs,
                              ObjCInterfaceDecl *ClassReceiver,
                              bool SkipTrailingRequiresClause) {
   SourceLocation Loc = Locs.front();
+  // GLSL: what an extension provides is to be asked for first.
+  if (getLangOpts().GLSL && Loc.isValid() &&
+      GLSL().checkExtension(*this, D, Loc))
+    return true;
   if (getLangOpts().CPlusPlus && isa<FunctionDecl>(D)) {
     // If there were any diagnostics suppressed by template argument deduction,
     // emit them now.
@@ -4190,6 +4194,18 @@ ExprResult Sema::ActOnNumericConstant(const Token &Tok, Scope *UDLScope) {
 
       // Check from smallest to largest, picking the smallest type we can.
       unsigned Width = 0;
+
+      // GLSL has an int and a uint of 32 bits, and the int64_t of `L`: an
+      // integer literal is one of the first two whatever its digits say, and
+      // one of more than 32 bits is one too many.
+      if (getLangOpts().GLSL && !Literal.isLongLong) {
+        if (!ResultVal.isIntN(32)) {
+          Diag(Tok.getLocation(), diag::err_glsl_literal_too_big);
+          ResultVal = ResultVal.trunc(32);
+        }
+        Ty = Literal.isUnsigned ? Context.UnsignedIntTy : Context.IntTy;
+        Width = 32;
+      }
 
       // Microsoft specific integer suffixes are explicitly sized.
       if (Literal.MicrosoftInteger) {

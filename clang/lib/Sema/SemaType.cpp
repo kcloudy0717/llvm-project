@@ -37,6 +37,7 @@
 #include "clang/Sema/ParsedTemplate.h"
 #include "clang/Sema/ScopeInfo.h"
 #include "clang/Sema/SemaCUDA.h"
+#include "clang/Sema/SemaGLSL.h"
 #include "clang/Sema/SemaHLSL.h"
 #include "clang/Sema/SemaMetal.h"
 #include "clang/Sema/SemaObjC.h"
@@ -1254,6 +1255,12 @@ static QualType ConvertDeclSpecToType(TypeProcessingState &state) {
     Result = S.GetTypeFromParser(DS.getRepAsType());
     if (Result.isNull()) {
       declarator.setInvalidType(true);
+    } else if (S.getLangOpts().GLSL) {
+      // A type an extension provides is to be asked for first.
+      if (const auto *TT = Result->getAs<TypedefType>())
+        if (S.GLSL().checkExtension(S, TT->getDecl(),
+                                    DS.getTypeSpecTypeNameLoc()))
+          declarator.setInvalidType(true);
     }
 
     // TypeQuals handled by caller.

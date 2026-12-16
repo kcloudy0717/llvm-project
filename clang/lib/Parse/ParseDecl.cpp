@@ -3899,7 +3899,7 @@ void Parser::ParseDeclarationSpecifiers(
 
       // GLSL: a name and a brace after a type qualifier is an interface
       // block, a structure that is defined where it is declared.
-      if (getLangOpts().GLSL && SemaGLSL::hasQualifier(DS) &&
+      if (getLangOpts().GLSL && SemaGLSL::hasQualifier(DS.getAttributes()) &&
           NextToken().is(tok::l_brace)) {
         ParseGLSLBlock(DS, DS.getAttributes());
         continue;
@@ -7142,6 +7142,9 @@ void Parser::ParseDirectDeclarator(Declarator &D) {
         // is exited (and the declarator has been parsed).
         DeclScopeObj.EnterDeclaratorScope();
     }
+  } else if (getLangOpts().GLSL && Tok.is(tok::l_square)) {
+    // The array type before the name, `ivec2[4] offsets` of a parameter.
+    return ParseMisplacedBracketDeclarator(D);
   } else if (D.mayOmitIdentifier()) {
     // This could be something simple like "int" (in which case the declarator
     // portion is empty), if an abstract-declarator is allowed.
@@ -8278,7 +8281,8 @@ void Parser::ParseBracketDeclarator(Declarator &D) {
 
 void Parser::ParseMisplacedBracketDeclarator(Declarator &D) {
   assert(Tok.is(tok::l_square) && "Missing opening bracket");
-  assert(!D.mayOmitIdentifier() && "Declarator cannot omit identifier");
+  assert((!D.mayOmitIdentifier() || getLangOpts().GLSL) &&
+         "Declarator cannot omit identifier");
 
   SourceLocation StartBracketLoc = Tok.getLocation();
   Declarator TempDeclarator(D.getDeclSpec(), ParsedAttributesView::none(),
@@ -8335,6 +8339,11 @@ void Parser::ParseMisplacedBracketDeclarator(Declarator &D) {
     const DeclaratorChunk &Chunk = TempDeclarator.getTypeObject(i);
     D.AddTypeInfo(Chunk, TempDeclarator.getAttributePool(), SourceLocation());
   }
+
+  // In GLSL the brackets before the name are where the language has them, as
+  // inner dimensions: `vec4[2] a[3]` is `a[3][2]`. Nothing is misplaced.
+  if (getLangOpts().GLSL)
+    return;
 
   // The missing name would have been diagnosed in ParseDirectDeclarator.
   // If parentheses are required, always suggest them.

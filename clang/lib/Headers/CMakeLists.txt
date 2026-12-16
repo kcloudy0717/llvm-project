@@ -114,7 +114,10 @@ set(glsl_h
   glsl.h
   )
 set(glsl_subdir_files
-  glsl/glsl_basic_types.h
+  glsl/glsl_types.h
+  glsl/glsl_constants.h
+  glsl/glsl_variables.h
+  glsl/glsl_functions.h
   )
 set(glsl_files
   ${glsl_h}

@@ -3256,6 +3256,12 @@ static void checkNewAttributesAfterDef(Sema &S, Decl *New, const Decl *Old) {
       // SYCLExternalAttr may be added after a definition.
       ++I;
       continue;
+    } else if (S.getLangOpts().GLSL && Def->getLocation().isValid() &&
+               S.SourceMgr.isInSystemHeader(Def->getLocation())) {
+      // A built-in variable of GLSL is qualified by the shader that declares
+      // it again: `layout(depth_any) out float gl_FragDepth;`.
+      ++I;
+      continue;
     }
 
     S.Diag(NewAttribute->getLocation(),
@@ -5096,6 +5102,15 @@ void Sema::notePreviousDefinition(const NamedDecl *Old, SourceLocation New) {
 }
 
 bool Sema::checkVarDeclRedefinition(VarDecl *Old, VarDecl *New) {
+  // A built-in variable of GLSL, which the header declares, is declared
+  // again by a shader to qualify it (`layout(depth_any) out float
+  // gl_FragDepth;`): the declaration of the shader is the definition.
+  if (getLangOpts().GLSL && Old->getLocation().isValid() &&
+      SourceMgr.isInSystemHeader(Old->getLocation()) &&
+      !SourceMgr.isInSystemHeader(New->getLocation())) {
+    Old->demoteThisDefinitionToDeclaration();
+    return false;
+  }
   if ((!hasVisibleDefinition(Old) ||
        isFromSameSingleIncludeHeader(Old, New->getLocation())) &&
       (New->getFormalLinkage() == Linkage::Internal || New->isInline() ||
@@ -5484,7 +5499,7 @@ Decl *Sema::ParsedFreeStandingDeclSpec(Scope *S, AccessSpecifier AS,
   // `layout(location = 3) in vec4;`, says what every one of its kind that
   // follows takes for granted. It declares nothing, and is kept for what is
   // written on it.
-  if (getLangOpts().GLSL && SemaGLSL::hasQualifier(DS)) {
+  if (getLangOpts().GLSL && SemaGLSL::hasQualifier(DS.getAttributes())) {
     if (Tag) {
       if (!Tag->isInvalidDecl())
         GLSL().ActOnBlockWithoutInstance(S, cast<RecordDecl>(Tag),
@@ -5596,6 +5611,9 @@ Decl *Sema::ParsedFreeStandingDeclSpec(Scope *S, AccessSpecifier AS,
         TypeSpecType == DeclSpec::TST_enum) {
 
       auto EmitAttributeDiagnostic = [this, &DS](const ParsedAttr &AL) {
+        // The qualifiers of an interface block of GLSL are its attributes.
+        if (getLangOpts().GLSL && SemaGLSL::isQualifier(AL))
+          return;
         unsigned DiagnosticId = diag::warn_declspec_attribute_ignored;
         if (AL.isAlignas() && !getLangOpts().CPlusPlus)
           DiagnosticId = diag::warn_attribute_ignored;
@@ -19068,9 +19086,15 @@ Sema::ActOnTag(Scope *S, unsigned TagSpec, TagUseKind TUK, SourceLocation KWLoc,
                 // check in C11 6.2.7/1 (or 6.1.2.6/1 in C89).
                 NamedDecl *Hidden = nullptr;
                 bool HiddenDefVisible = false;
-                if (SkipBody && (isRedefinitionAllowedFor(Def, NameLoc, &Hidden,
-                                                          HiddenDefVisible) ||
-                                 getLangOpts().C23)) {
+                // An interface block of GLSL is defined again by a shader
+                // (`out gl_PerVertex { vec4 gl_Position; };`), and one block is
+                // the `in` of a stage and its `out`: the first definition
+                // stands.
+                if (SkipBody &&
+                    (isRedefinitionAllowedFor(Def, NameLoc, &Hidden,
+                                              HiddenDefVisible) ||
+                     getLangOpts().C23 ||
+                     (getLangOpts().GLSL && SemaGLSL::hasQualifier(Attrs)))) {
                   // There is a definition of this tag, but it is not visible.
                   // We explicitly make use of C++'s one definition rule here,
                   // and assume that this definition is identical to the hidden
@@ -20471,6 +20495,12 @@ void Sema::ActOnFields(Scope *S, SourceLocation RecLoc, Decl *EnclosingDecl,
       continue;
     } else if (FDTy->isIncompleteArrayType() &&
                (Record || isa<ObjCContainerDecl>(EnclosingDecl))) {
+      // A structure of GLSL has an array without a size where it likes: the
+      // built-in block gl_PerVertex has gl_ClipDistance[] before
+      // gl_CullDistance[].
+      if (getLangOpts().GLSL) {
+        continue;
+      }
       if (Record) {
         // Flexible array member.
         // Microsoft and g++ is more permissive regarding flexible array.

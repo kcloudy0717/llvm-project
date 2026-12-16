@@ -14841,9 +14841,14 @@ def err_glsl_index_negative : Error<"'[' : index out of range '%0'">;
 def err_glsl_index_range : Error<
     "'[' : %select{array|vector|matrix}0 index out of range '%1'">;
 def err_glsl_array_size_required : Error<"array size required">;
+def err_glsl_array_index_unsized : Error<
+    "'[' : array must be redeclared with a size before being indexed with a variable">;
 def err_glsl_ctor_cant_convert : Error<"'constructor' : can't convert">;
 def err_glsl_ctor_cannot_construct : Error<
     "%0 : cannot construct with these arguments">;
 def err_glsl_ctor_array_argument : Error<
     "'constructor' : constructing non-array constituent from array argument">;
+def err_glsl_extension_not_requested : Error<
+    "'%0' : required extension not requested: %1">;
+def err_glsl_literal_too_big : Error<"numeric literal too big">;
 } // end of sema component.

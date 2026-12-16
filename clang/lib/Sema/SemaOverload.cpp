@@ -2361,6 +2361,16 @@ static bool IsStandardConversion(Sema &S, Expr* From, QualType ToType,
   }
 
   bool argIsLValue = From->isGLValue();
+  // An array parameter of GLSL stays an array, so an argument of the same
+  // array type is one as it is: no pointer is made of it.
+  if (S.getLangOpts().GLSL && FromType->isConstantArrayType() &&
+      ToType->isConstantArrayType()) {
+    if (FromType.getCanonicalType().getUnqualifiedType() !=
+        ToType.getCanonicalType().getUnqualifiedType())
+      return false;
+    SCS.setAllToTypes(ToType);
+    return true;
+  }
   // To handle conversion from ArrayParameterType to ConstantArrayType
   // this block must be above the one below because Array parameters
   // do not decay and when handling HLSLOutArgExprs and

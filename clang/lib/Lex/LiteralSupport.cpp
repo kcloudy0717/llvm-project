@@ -1063,6 +1063,18 @@ NumericLiteralParser::NumericLiteralParser(StringRef TokSpelling,
       continue;
     case 'h':      // FP Suffix for "half".
     case 'H':
+      // The half of GLSL is written hf, HF, Hf and hF: its float16_t.
+      if (LangOpts.GLSL) {
+        if (!isFPConstant || HasSize)
+          break;
+        if (s + 1 < ThisTokEnd && (s[1] == 'f' || s[1] == 'F')) {
+          HasSize = true;
+          ++s; // Eat both of them, the `f` or `F` too.
+          isFloat16 = true;
+          continue; // Success.
+        }
+        break;
+      }
       // OpenCL Extension v1.2 s9.5 - h or H suffix for half type.
       if (!(LangOpts.Half || LangOpts.FixedPoint))
         break;
@@ -1142,6 +1154,15 @@ NumericLiteralParser::NumericLiteralParser(StringRef TokSpelling,
           continue; // Success.
         }
         break;
+      }
+      // The long of GLSL is of 64 bits, and is its int64_t: a long long of
+      // clang, whatever the target calls a long.
+      if (LangOpts.GLSL) {
+        if (HasSize)
+          break;
+        HasSize = true;
+        isLongLong = true;
+        continue;
       }
 
       if (HasSize)

@@ -2250,12 +2250,17 @@ struct PragmaMetalHandler : public PragmaNamespace {
 /// stage of a GLSL file whose name does not, as glslc reads it. The driver has
 /// read the pragma to tell the compiler the stage, so what is left is to see
 /// that the shader agrees with itself: the first of these pragmas comes before
-/// any code, and no other one names another stage.
+/// any code, and no other one names another stage. A file whose name says the
+/// stage has nothing of it, as glslc has nothing.
 struct PragmaGLSLShaderStageHandler : public PragmaHandler {
   PragmaGLSLShaderStageHandler() : PragmaHandler("shader_stage") {}
 
   void HandlePragma(Preprocessor &PP, PragmaIntroducer Introducer,
                     Token &StageTok) override {
+    if (!PP.getLangOpts().GLSLStageFromPragma) {
+      PP.DiscardUntilEndOfDirective();
+      return;
+    }
     Token Tok;
     PP.LexUnexpandedToken(Tok);
     if (!Tok.is(tok::l_paren)) {

@@ -19,6 +19,9 @@
 #include "clang/AST/Stmt.h"
 #include "clang/AST/Type.h"
 #include "clang/Basic/DiagnosticSema.h"
+#include "clang/Basic/SourceManager.h"
+#include "clang/Lex/GLSLExtensions.h"
+#include "clang/Lex/Preprocessor.h"
 #include "clang/Sema/DeclSpec.h"
 #include "clang/Sema/Initialization.h"
 #include "clang/Sema/Lookup.h"
@@ -27,6 +30,7 @@
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
+#include "llvm/ADT/StringExtras.h"
 
 using namespace clang;
 
@@ -44,8 +48,28 @@ Decl *declarationOfNothing(Sema &S, Scope *Scope, SourceLocation Loc,
 
 // Where a scalar of GLSL stands in the order of its conversions (4.1.10):
 // int to uint, int and uint to float and to double, float to double. A bool
-// takes part in none of them.
-enum ScalarRank { NoRank, Bool, Int, UInt, Float, Double };
+// takes part in none of them. The types of the explicit arithmetic extensions
+// convert to the types above them and to nothing below, as the reference
+// compiler has it: int8_t to every other, uint8_t to every other but int8_t,
+// int16_t and uint16_t to the types of 32 and 64 bits and to float16_t, int64_t
+// to uint64_t, int64_t and uint64_t to double, float16_t to float and to
+// double. The int32_t, uint32_t, float32_t and float64_t of those extensions
+// are the int, uint, float and double of the core.
+enum ScalarRank {
+  NoRank,
+  Bool,
+  Int,
+  UInt,
+  Float,
+  Double,
+  Int8,
+  Int16,
+  Int64,
+  UInt8,
+  UInt16,
+  UInt64,
+  Float16
+};
 
 ScalarRank rankOf(QualType T) {
   if (const auto *B = T.isNull() ? nullptr : T->getAs<BuiltinType>()) {
@@ -60,6 +84,20 @@ ScalarRank rankOf(QualType T) {
       return Float;
     case BuiltinType::Double:
       return Double;
+    case BuiltinType::SChar:
+      return Int8;
+    case BuiltinType::Short:
+      return Int16;
+    case BuiltinType::LongLong:
+      return Int64;
+    case BuiltinType::UChar:
+      return UInt8;
+    case BuiltinType::UShort:
+      return UInt16;
+    case BuiltinType::ULongLong:
+      return UInt64;
+    case BuiltinType::Float16:
+      return Float16;
     default:
       return NoRank;
     }
@@ -79,9 +117,44 @@ QualType scalarOfRank(ASTContext &C, ScalarRank R) {
     return C.FloatTy;
   case Double:
     return C.DoubleTy;
+  case Int8:
+    return C.SignedCharTy;
+  case Int16:
+    return C.ShortTy;
+  case Int64:
+    return C.LongLongTy;
+  case UInt8:
+    return C.UnsignedCharTy;
+  case UInt16:
+    return C.UnsignedShortTy;
+  case UInt64:
+    return C.UnsignedLongLongTy;
+  case Float16:
+    return C.Float16Ty;
   default:
     return QualType();
   }
+}
+
+// Whether a rank is of an integer, of a floating-point number.
+bool isIntegerRank(ScalarRank R) {
+  switch (R) {
+  case Int:
+  case UInt:
+  case Int8:
+  case Int16:
+  case Int64:
+  case UInt8:
+  case UInt16:
+  case UInt64:
+    return true;
+  default:
+    return false;
+  }
+}
+
+bool isArithmeticRank(ScalarRank R) {
+  return isIntegerRank(R) || R == Float || R == Double || R == Float16;
 }
 
 bool isVectorOrMatrix(QualType T) {
@@ -163,10 +236,41 @@ Expr *spreadTo(Sema &S, Expr *E, QualType To) {
   return Scalar;
 }
 
+// Whether a value of the scalar rank \p From converts implicitly to \p To.
+bool convertsTo(ScalarRank From, ScalarRank To) {
+  if (To == Bool || From == Bool)
+    return false;
+  switch (From) {
+  case Int:
+    return To == UInt || To == Float || To == Double || To == Int64 ||
+           To == UInt64;
+  case UInt:
+    return To == Float || To == Double || To == Int64 || To == UInt64;
+  case Float:
+    return To == Double;
+  case Int8:
+    return true;
+  case UInt8:
+    return To != Int8;
+  case Int16:
+  case UInt16:
+    return To == Int || To == UInt || To == Float || To == Double ||
+           To == UInt16 || To == Int64 || To == UInt64 || To == Float16;
+  case Int64:
+    return To == UInt64 || To == Double;
+  case UInt64:
+    return To == Double;
+  case Float16:
+    return To == Float || To == Double;
+  default:
+    return false;
+  }
+}
+
 // The one type two operands are brought to, or none when the language has
 // none for them: the shape of the one that is a vector or a matrix, and of
-// the larger element type. A bool goes with a bool alone, and two shapes do
-// not meet.
+// the one the other converts to. A bool goes with a bool alone, and two
+// shapes do not meet.
 QualType commonType(ASTContext &C, QualType A, QualType B) {
   A = A.getUnqualifiedType();
   B = B.getUnqualifiedType();
@@ -177,8 +281,14 @@ QualType commonType(ASTContext &C, QualType A, QualType B) {
     return QualType();
   if (isVectorOrMatrix(A) && isVectorOrMatrix(B) && !sameShape(A, B))
     return QualType();
-  return withElements(C, isVectorOrMatrix(A) ? A : B,
-                      scalarOfRank(C, std::max(RA, RB)));
+  ScalarRank Common;
+  if (RA == RB || convertsTo(RA, RB))
+    Common = RB;
+  else if (convertsTo(RB, RA))
+    Common = RA;
+  else
+    return QualType();
+  return withElements(C, isVectorOrMatrix(A) ? A : B, scalarOfRank(C, Common));
 }
 
 // Whether a value of \p T can be compared with another for equality: a
@@ -238,8 +348,15 @@ Expr *scalarLiteral(ASTContext &C, QualType T, unsigned Value,
                : ImplicitCastExpr::Create(
                      C, T.getUnqualifiedType(), scalarCast(C.IntTy, T), Number,
                      nullptr, VK_PRValue, FPOptionsOverride());
-  return FloatingLiteral::Create(C, llvm::APFloat(static_cast<double>(Value)),
-                                 true, T.getUnqualifiedType(), Loc);
+  // A floating literal has the semantics of its type.
+  QualType F = T.getUnqualifiedType();
+  const llvm::fltSemantics &Semantics =
+      F->isSpecificBuiltinType(BuiltinType::Float16) ? llvm::APFloat::IEEEhalf()
+      : F->isSpecificBuiltinType(BuiltinType::Double)
+          ? llvm::APFloat::IEEEdouble()
+          : llvm::APFloat::IEEEsingle();
+  return FloatingLiteral::Create(
+      C, llvm::APFloat(Semantics, static_cast<uint64_t>(Value)), true, F, Loc);
 }
 
 // A value of the vector type \p Ty from its components, each read and of its
@@ -296,6 +413,23 @@ void cannotConvert(SemaGLSL &GLSL, SourceLocation Loc, QualType Constructed,
   GLSL.Diag(Loc, diag::err_glsl_ctor_cannot_construct) << Constructed;
 }
 
+// Whether the layout written on \p D has the identifier \p Name, plain or
+// with a value: `layout(buffer_reference)`.
+bool hasLayoutIdentifier(const Decl *D, StringRef Name) {
+  for (const auto *Layout : D->specific_attrs<GLSLLayoutAttr>())
+    for (Expr *Qualifier : llvm::make_range(Layout->qualifiers_begin(),
+                                            Layout->qualifiers_end())) {
+      const auto *Identifier = dyn_cast<UnresolvedLookupExpr>(Qualifier);
+      if (!Identifier)
+        if (const auto *Assignment = dyn_cast<BinaryOperator>(Qualifier))
+          Identifier = dyn_cast<UnresolvedLookupExpr>(Assignment->getLHS());
+      if (Identifier && Identifier->getName().isIdentifier() &&
+          Identifier->getName().getAsIdentifierInfo()->isStr(Name))
+        return true;
+    }
+  return false;
+}
+
 // The component count of a vector or a matrix, of its element type otherwise.
 unsigned componentCount(QualType T) {
   if (const auto *V = T->getAs<VectorType>())
@@ -330,17 +464,16 @@ QualType checkOperation(Sema &S, SemaGLSL &GLSL, BinaryOperatorKind Opc,
   case BO_Sub:
   case BO_Div:
     // Component-wise: a scalar beside a vector or a matrix.
-    if (Common.isNull() || R <= Bool)
+    if (Common.isNull() || !isArithmeticRank(R))
       return fail();
     bring();
     return Common;
 
   case BO_Mul: {
     // A scalar beside anything, two of a shape, or a product with a matrix.
-    ScalarRank RA = rankOf(elementsAre(A)), RB = rankOf(elementsAre(B));
-    if (RA == NoRank || RB == NoRank || RA <= Bool || RB <= Bool)
+    QualType Element = commonType(Context, elementsAre(A), elementsAre(B));
+    if (Element.isNull())
       return fail();
-    QualType Element = scalarOfRank(Context, std::max(RA, RB));
     bool AM = A->isConstantMatrixType(), BM = B->isConstantMatrixType();
     if (AM || BM) {
       // The columns of GLSL are the rows of clang. `M * v` takes as many
@@ -385,7 +518,7 @@ QualType checkOperation(Sema &S, SemaGLSL &GLSL, BinaryOperatorKind Opc,
   case BO_Or:
   case BO_Xor:
     // Integers only.
-    if (Common.isNull() || R < Int || R > UInt)
+    if (Common.isNull() || !isIntegerRank(R))
       return fail();
     bring();
     return Common;
@@ -394,8 +527,8 @@ QualType checkOperation(Sema &S, SemaGLSL &GLSL, BinaryOperatorKind Opc,
   case BO_Shr: {
     // The type of the left operand, an integer; the right one an integer too.
     ScalarRank RA = rankOf(elementsAre(A)), RB = rankOf(elementsAre(B));
-    if (RA < Int || RA > UInt || RB < Int || RB > UInt ||
-        A->isConstantMatrixType() || B->isConstantMatrixType())
+    if (!isIntegerRank(RA) || !isIntegerRank(RB) || A->isConstantMatrixType() ||
+        B->isConstantMatrixType())
       return fail();
     if (B->isVectorType() && !sameShape(A, B))
       return fail();
@@ -407,8 +540,8 @@ QualType checkOperation(Sema &S, SemaGLSL &GLSL, BinaryOperatorKind Opc,
   case BO_GT:
   case BO_LE:
   case BO_GE:
-    // Scalars only, and no bool.
-    if (Common.isNull() || isVectorOrMatrix(Common) || R <= Bool)
+    // Scalars only, and of arithmetic.
+    if (Common.isNull() || isVectorOrMatrix(Common) || !isArithmeticRank(R))
       return fail();
     bring();
     return Context.BoolTy;
@@ -440,6 +573,31 @@ QualType checkOperation(Sema &S, SemaGLSL &GLSL, BinaryOperatorKind Opc,
 } // namespace
 
 SemaGLSL::SemaGLSL(Sema &S) : SemaBase(S) {}
+
+bool SemaGLSL::checkExtension(Sema &S, NamedDecl *D, SourceLocation Loc) {
+  // The built-in header declares what an extension provides whatever be asked
+  // for: a use inside it is no use of the shader.
+  if (S.getSourceManager().isInSystemHeader(Loc))
+    return false;
+  SmallVector<StringRef, 2> Extensions;
+  for (const auto *A : D->specific_attrs<AnnotateAttr>()) {
+    StringRef Name = A->getAnnotation();
+    if (Name.consume_front("glsl-extension:"))
+      Extensions.push_back(Name);
+  }
+  if (Extensions.empty())
+    return false;
+  bool Asked = false;
+  for (StringRef E : Extensions)
+    if (auto Extension = findGLSLExtension(E))
+      Asked = Asked || S.getPreprocessor().isGLSLExtensionEnabled(*Extension);
+  if (Asked)
+    return false;
+  Diag(Loc, diag::err_glsl_extension_not_requested)
+      << D->getNameAsString() << llvm::join(Extensions, " or ")
+      << SourceRange(Loc);
+  return true;
+}
 
 StmtResult SemaGLSL::ActOnDiscardStmt(DiscardStmt::Kind Kind,
                                       SourceLocation DiscardLoc) {
@@ -492,8 +650,22 @@ ExprResult SemaGLSL::ActOnLengthCall(Expr *Base, SourceLocation DotLoc,
                  ? Type->getAs<VectorType>()->getNumElements()
                  : Type->getAs<ConstantMatrixType>()->getNumRows();
   } else if (SemaRef.Context.getAsIncompleteArrayType(Type)) {
-    Diag(NameLoc, diag::err_glsl_length_unsized) << Range;
-    return ExprError();
+    // An array without a size has its length when the run time knows it: one
+    // of a storage buffer, or an input of the stage, which the built-in
+    // header declares (gl_in, gl_SampleMask). Any other has none.
+    const Expr *E = Base->IgnoreParenCasts();
+    while (const auto *Member = dyn_cast<MemberExpr>(E))
+      E = Member->getBase()->IgnoreParenCasts();
+    const auto *Ref = dyn_cast<DeclRefExpr>(E);
+    const auto *D = Ref ? dyn_cast<VarDecl>(Ref->getDecl()) : nullptr;
+    const auto *Storage = D ? D->getAttr<GLSLStorageAttr>() : nullptr;
+    if (!D || !(SemaRef.getSourceManager().isInSystemHeader(D->getLocation()) ||
+                (Storage && Storage->isBuffer()))) {
+      Diag(NameLoc, diag::err_glsl_length_unsized) << Range;
+      return ExprError();
+    }
+    return new (SemaRef.Context)
+        OpaqueValueExpr(DotLoc, SemaRef.Context.IntTy, VK_PRValue, OK_Ordinary);
   } else {
     Diag(NameLoc, diag::err_glsl_length_type) << Type << Range;
     return ExprError();
@@ -570,11 +742,11 @@ bool SemaGLSL::isImplicitConversion(QualType From, QualType To,
   From = From.getUnqualifiedType();
   To = To.getUnqualifiedType();
   ScalarRank F = rankOf(elementsAre(From)), T = rankOf(elementsAre(To));
-  if (F < Int || T < Int || F >= T || !sameShape(From, To))
+  if (F < Int || T < Int || !convertsTo(F, T) || !sameShape(From, To))
     return false;
-  Conversion = T == UInt    ? ICK_Integral_Conversion
-               : F == Float ? ICK_Floating_Promotion
-                            : ICK_Floating_Integral;
+  Conversion = isIntegerRank(T)   ? ICK_Integral_Conversion
+               : isIntegerRank(F) ? ICK_Floating_Integral
+                                  : ICK_Floating_Promotion;
   return true;
 }
 
@@ -599,8 +771,17 @@ ExprResult SemaGLSL::BuildConstructor(TypeSourceInfo *TInfo,
 
   QualType Elements = elementsAre(Ty);
   if (rankOf(Elements) == NoRank) {
-    if (const auto *Record = Ty->getAsRecordDecl())
+    if (const auto *Record = Ty->getAsRecordDecl()) {
+      // An opaque type is made by its constructor, as the stock rule builds
+      // it: a sampler of Vulkan from a texture and a sampler.
+      if (Record->field_empty())
+        return ExprResult();
+      // A reference to a buffer is made from its address, an integer
+      // (GL_EXT_buffer_reference).
+      if (Args.size() == 1 && hasLayoutIdentifier(Record, "buffer_reference"))
+        return castTo(TInfo, Args[0], LParenLoc, RParenLoc);
       return buildStructConstructor(TInfo, Record, Args, LParenLoc, RParenLoc);
+    }
     return ExprResult();
   }
 
@@ -721,10 +902,21 @@ ExprResult SemaGLSL::buildVectorConstructor(TypeSourceInfo *TInfo,
     Diag(LParenLoc, diag::err_glsl_ctor_not_enough);
     return ExprError();
   }
-  if (Components.size() > N) {
+  // The argument that fills the vector may have more components than are left
+  // of it, which are dropped; an argument after that one is one too many.
+  unsigned Used = 0, Fills = Args.size();
+  for (unsigned I = 0; I != Args.size(); ++I) {
+    Used += componentCount(Args[I]->getType());
+    if (Used >= N) {
+      Fills = I;
+      break;
+    }
+  }
+  if (Fills + 1 < Args.size()) {
     Diag(LParenLoc, diag::err_glsl_ctor_too_many);
     return ExprError();
   }
+  Components.resize(N);
   for (Expr *&C : Components)
     C = convertTo(SemaRef, C, Elements);
   return castTo(TInfo,
@@ -983,7 +1175,7 @@ ExprResult SemaGLSL::CreateUnaryOp(SourceLocation OpLoc, UnaryOperatorKind Opc,
 
   case UO_Not:
     // The bitwise not: an integer, a scalar or a vector.
-    if (R < Int || R > UInt || T->isConstantMatrixType())
+    if (!isIntegerRank(R) || T->isConstantMatrixType())
       return refuse();
     break;
 
@@ -1061,14 +1253,15 @@ bool SemaGLSL::checkInOutArgument(Expr *Arg, ParmVarDecl *Param) {
 ExprResult SemaGLSL::ActOnSubscript(Expr *Base, SourceLocation LLoc,
                                     Expr *Index, SourceLocation RLoc) {
   ASTContext &Context = SemaRef.Context;
-  ExprResult B = SemaRef.DefaultFunctionArrayLvalueConversion(Base);
+  ExprResult B = SemaRef.DefaultFunctionArrayConversion(Base);
   ExprResult I = SemaRef.DefaultFunctionArrayLvalueConversion(Index);
   if (B.isInvalid() || I.isInvalid())
     return ExprError();
   if (B.get()->isTypeDependent() || I.get()->isTypeDependent())
     return ExprResult();
   // An array is read as a pointer to its first element: what is indexed is
-  // still the array, which keeps its size and its being an l-value.
+  // still the array, which keeps its size and its being an l-value. A vector
+  // and a matrix are indexed as they are, which keeps theirs too.
   Expr *BaseRead = B.get();
   QualType BT = BaseRead->getType();
   if (const auto *Decay = dyn_cast<ImplicitCastExpr>(BaseRead))
@@ -1122,6 +1315,15 @@ ExprResult SemaGLSL::ActOnSubscript(Expr *Base, SourceLocation LLoc,
     if (Size && Idx->uge(Size)) {
       Diag(LLoc, diag::err_glsl_index_range)
           << Kind << *Idx << I.get()->getSourceRange();
+      return ExprError();
+    }
+  } else if (Kind == 0 && !Size) {
+    // An array of a function that has no size yet is given one by a constant
+    // index alone.
+    const auto *Ref = dyn_cast<DeclRefExpr>(Base->IgnoreParenImpCasts());
+    if (Ref && cast<VarDecl>(Ref->getDecl())->hasLocalStorage()) {
+      Diag(LLoc, diag::err_glsl_array_index_unsized)
+          << I.get()->getSourceRange();
       return ExprError();
     }
   }
@@ -1313,23 +1515,27 @@ void SemaGLSL::handleListQualifier(Decl *D, const ParsedAttr &Qualifier) {
                                                 Types.data(), Types.size()));
 }
 
-bool SemaGLSL::hasQualifier(const DeclSpec &DS) {
-  for (const ParsedAttr &Attribute : DS.getAttributes()) {
-    switch (Attribute.getKind()) {
-    case ParsedAttr::AT_GLSLStorage:
-    case ParsedAttr::AT_GLSLInterpolation:
-    case ParsedAttr::AT_GLSLAuxiliary:
-    case ParsedAttr::AT_GLSLMemory:
-    case ParsedAttr::AT_GLSLPrecision:
-    case ParsedAttr::AT_GLSLInvariant:
-    case ParsedAttr::AT_GLSLPrecise:
-    case ParsedAttr::AT_GLSLSubroutine:
-    case ParsedAttr::AT_GLSLLayout:
-      return true;
-    default:
-      break;
-    }
+bool SemaGLSL::isQualifier(const ParsedAttr &Attribute) {
+  switch (Attribute.getKind()) {
+  case ParsedAttr::AT_GLSLStorage:
+  case ParsedAttr::AT_GLSLInterpolation:
+  case ParsedAttr::AT_GLSLAuxiliary:
+  case ParsedAttr::AT_GLSLMemory:
+  case ParsedAttr::AT_GLSLPrecision:
+  case ParsedAttr::AT_GLSLInvariant:
+  case ParsedAttr::AT_GLSLPrecise:
+  case ParsedAttr::AT_GLSLSubroutine:
+  case ParsedAttr::AT_GLSLLayout:
+    return true;
+  default:
+    return false;
   }
+}
+
+bool SemaGLSL::hasQualifier(const ParsedAttributesView &Attributes) {
+  for (const ParsedAttr &Attribute : Attributes)
+    if (isQualifier(Attribute))
+      return true;
   return false;
 }
 
@@ -1337,6 +1543,13 @@ void SemaGLSL::ActOnBlockWithoutInstance(Scope *S, RecordDecl *Block,
                                          SourceLocation Loc) {
   ASTContext &Context = SemaRef.Context;
   DeclContext *Where = SemaRef.CurContext;
+
+  // A block defined again, as a shader does with gl_PerVertex, keeps the
+  // instance it has: its members are reached through that one already.
+  for (Decl *D : Where->decls())
+    if (auto *V = dyn_cast<VarDecl>(D))
+      if (V->isImplicit() && V->getType()->getAsRecordDecl() == Block)
+        return;
 
   // The instance every member of the block is reached through. It has no
   // name, so that it is found by none.

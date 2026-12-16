@@ -725,6 +725,14 @@ struct CheckFallThroughDiagnostics {
     if (!isVirtualMethod && !isTemplateInstantiation)
       D.diag_NeverFallThroughOrReturn = diag::warn_suggest_noreturn_function;
 
+    // A shader function of GLSL that falls off one path is nothing to warn
+    // of; one that returns on no path is said of in Sema, as glslang says of
+    // it.
+    if (S.getLangOpts().GLSL) {
+      D.diag_FallThrough_ReturnsNonVoid = 0;
+      D.diag_NeverFallThroughOrReturn = 0;
+    }
+
     D.FunKind = diag::FalloffFunctionKind::Function;
     return D;
   }

@@ -8561,8 +8561,12 @@ const ArrayType *ASTContext::getAsArrayType(QualType T) const {
 QualType ASTContext::getAdjustedParameterType(QualType T) const {
   if (getLangOpts().HLSL && T.getAddressSpace() == LangAS::hlsl_groupshared)
     return getLValueReferenceType(T);
+  // The array of a parameter stays an array, which is a copy of the argument
+  // and keeps its size in the type: the rule of HLSL and the one of GLSL.
   if (getLangOpts().HLSL && T->isConstantArrayType())
     return getArrayParameterType(T);
+  if (getLangOpts().GLSL && T->isConstantArrayType())
+    return T;
   if (T->isArrayType() || T->isFunctionType())
     return getDecayedType(T);
   return T;

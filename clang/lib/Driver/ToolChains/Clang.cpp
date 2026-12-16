@@ -4178,8 +4178,13 @@ static void RenderGLSLOptions(const Driver &D, const ArgList &Args,
   } else {
     LangOptions::GLSLShaderStage Stage =
         getGLSLShaderStageOfFile(Input.getFilename());
-    if (Stage == LangOptions::GLSL_StageUnset)
+    if (Stage == LangOptions::GLSL_StageUnset &&
+        StageOfPragma != LangOptions::GLSL_StageUnset) {
+      // A file whose name says nothing takes the stage of its pragma, which
+      // glslc checks then; elsewhere the pragma is nothing.
       Stage = StageOfPragma;
+      CmdArgs.push_back("-fglsl-stage-from-pragma");
+    }
     if (Stage == LangOptions::GLSL_StageUnset) {
       // glslc refuses the file. It is read as a vertex shader all the same.
       Stage = LangOptions::GLSL_StageVertex;

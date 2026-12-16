@@ -647,6 +647,9 @@ defvar gnu_mode = LangOpts<"GNUMode">;
 defvar asm_preprocessor = LangOpts<"AsmPreprocessor">;
 defvar hlsl = LangOpts<"HLSL">;
 defvar metal = LangOpts<"Metal">;
+// GLSL keeps `not`, `and`, `or` and `xor` to itself: they are the names of
+// its functions, not spellings of operators.
+defvar glsl = LangOpts<"GLSL">;
 
 defvar std = !strconcat("LangStandard::getLangStandardForKind(", lang_std.KeyPath, ")");
 
@@ -4146,7 +4149,7 @@ def fno_objc_weak : Flag<["-"], "fno-objc-weak">, Group<f_Group>,
 def fno_omit_frame_pointer : Flag<["-"], "fno-omit-frame-pointer">, Group<f_Group>,
   Visibility<[ClangOption, FlangOption]>;
 defm operator_names : BoolFOption<"operator-names",
-  LangOpts<"CXXOperatorNames">, Default<!strconcat(cplusplus.KeyPath, " && !",hlsl.KeyPath)>,
+  LangOpts<"CXXOperatorNames">, Default<!strconcat(cplusplus.KeyPath, " && !",hlsl.KeyPath, " && !",glsl.KeyPath)>,
   NegFlag<SetFalse, [], [ClangOption, CC1Option],
           "Do not treat C++ operator name keywords as synonyms for operators">,
   PosFlag<SetTrue>>;
@@ -9309,6 +9312,10 @@ def fshader_stage_EQ : Joined<["-"], "fshader-stage=">,
   NormalizedValuesScope<"LangOptions">,
   NormalizedValues<["GLSL_StageVertex", "GLSL_StageVertex", "GLSL_StageTessControl", "GLSL_StageTessControl", "GLSL_StageTessEvaluation", "GLSL_StageTessEvaluation", "GLSL_StageGeometry", "GLSL_StageGeometry", "GLSL_StageFragment", "GLSL_StageFragment", "GLSL_StageCompute", "GLSL_StageCompute", "GLSL_StageRayGeneration", "GLSL_StageRayGeneration", "GLSL_StageRayIntersect", "GLSL_StageRayIntersect", "GLSL_StageRayAnyHit", "GLSL_StageRayAnyHit", "GLSL_StageRayClosestHit", "GLSL_StageRayClosestHit", "GLSL_StageRayMiss", "GLSL_StageRayMiss", "GLSL_StageRayCallable", "GLSL_StageRayCallable", "GLSL_StageTask", "GLSL_StageMesh"]>,
   MarshallingInfoEnum<LangOpts<"GLSLStage">, "GLSL_StageUnset">;
+
+def fglsl_stage_from_pragma : Flag<["-"], "fglsl-stage-from-pragma">,
+  HelpText<"The shader stage of a GLSL input came from its #pragma shader_stage, as in a file named .glsl: that pragma is checked then">,
+  MarshallingInfoFlag<LangOpts<"GLSLStageFromPragma">>;
 
 def fhlsl_strict_availability : Flag<["-"], "fhlsl-strict-availability">,
   HelpText<"Enables strict availability diagnostic mode for HLSL built-in functions.">,

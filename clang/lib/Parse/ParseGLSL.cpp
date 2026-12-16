@@ -171,8 +171,14 @@ void Parser::ParseGLSLBlock(DeclSpec &DS, ParsedAttributes &Attrs) {
     return;
   }
   RecordDecl *Record = cast<RecordDecl>(Block.get());
-  ParseCXXMemberSpecification(StartLoc, SourceLocation(), Attrs,
-                              DeclSpec::TST_struct, Record);
+  // A block defined again, as a shader does with gl_PerVertex, keeps the
+  // definition it has.
+  if (SkipBody.ShouldSkip)
+    SkipCXXMemberSpecification(StartLoc, SourceLocation(), DeclSpec::TST_struct,
+                               Record);
+  else
+    ParseCXXMemberSpecification(StartLoc, SourceLocation(), Attrs,
+                                DeclSpec::TST_struct, Record);
   Actions.ProcessDeclAttributeDelayed(Record, Attrs);
 
   const char *PrevSpec = nullptr;

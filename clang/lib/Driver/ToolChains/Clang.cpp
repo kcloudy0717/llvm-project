@@ -4153,10 +4153,11 @@ static std::optional<GLSLVersion> readGLSLVersion(llvm::StringRef Source) {
 /// A GLSL file says of itself what the compiler has to know before it reads a
 /// token: its shader stage and its version.
 ///
-/// The stage is the one of -fshader-stage, else the one of #pragma
-/// shader_stage(), else the one of the file's extension, as in glslc. The
-/// version is the file's #version directive; a -std of another version is an
-/// error, and without either the file has no version.
+/// The stage is the one of -fshader-stage, and then the pragma is nothing;
+/// else the one of #pragma shader_stage(), which is checked then; else the
+/// one of the file's extension, as in glslc. The version is the file's
+/// #version directive; a -std of another version is an error, and without
+/// either the file has no version.
 static void RenderGLSLOptions(const Driver &D, const ArgList &Args,
                               ArgStringList &CmdArgs, const InputInfo &Input) {
   if (!types::isGLSL(Input.getType()))
@@ -4166,25 +4167,28 @@ static void RenderGLSLOptions(const Driver &D, const ArgList &Args,
 
   std::optional<GLSLVersion> Version;
   LangOptions::GLSLShaderStage StageOfPragma = LangOptions::GLSL_StageUnset;
+  // Whether the compiler looks at the pragma: one gave the stage, or the
+  // file mentions one that came too late to, which is glslc's error.
+  bool CheckPragma = false;
   if (Input.isFilename()) {
     if (auto Buffer = D.getVFS().getBufferForFile(Input.getFilename())) {
-      Version = readGLSLVersion((*Buffer)->getBuffer());
-      StageOfPragma = readGLSLShaderStagePragma((*Buffer)->getBuffer());
+      StringRef Text = (*Buffer)->getBuffer();
+      Version = readGLSLVersion(Text);
+      StageOfPragma = readGLSLShaderStagePragma(Text);
+      CheckPragma = StageOfPragma != LangOptions::GLSL_StageUnset ||
+                    Text.contains("shader_stage");
     }
   }
 
   if (const Arg *A = Args.getLastArg(options::OPT_fshader_stage_EQ)) {
     A->renderAsInput(Args, CmdArgs);
   } else {
-    LangOptions::GLSLShaderStage Stage =
-        getGLSLShaderStageOfFile(Input.getFilename());
-    if (Stage == LangOptions::GLSL_StageUnset &&
-        StageOfPragma != LangOptions::GLSL_StageUnset) {
-      // A file whose name says nothing takes the stage of its pragma, which
-      // glslc checks then; elsewhere the pragma is nothing.
-      Stage = StageOfPragma;
+    // The pragma says the stage over the name of the file, as in glslc.
+    LangOptions::GLSLShaderStage Stage = StageOfPragma;
+    if (Stage == LangOptions::GLSL_StageUnset)
+      Stage = getGLSLShaderStageOfFile(Input.getFilename());
+    if (CheckPragma)
       CmdArgs.push_back("-fglsl-stage-from-pragma");
-    }
     if (Stage == LangOptions::GLSL_StageUnset) {
       // glslc refuses the file. It is read as a vertex shader all the same.
       Stage = LangOptions::GLSL_StageVertex;

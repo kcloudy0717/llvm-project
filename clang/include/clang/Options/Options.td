@@ -4662,6 +4662,13 @@ defm char8__t : BoolFOption<"char8_t",
   NegFlag<SetFalse, [], [ClangOption], "Disable">,
   BothFlags<[], [ClangOption, CC1Option], " C++ builtin type char8_t">>,
   ShouldParseIf<cplusplus.KeyPath>;
+def fshader_stage_EQ : Joined<["-"], "fshader-stage=">, Group<f_Group>,
+  Visibility<[ClangOption, CC1Option]>,
+  HelpText<"Shader stage of a GLSL input: vertex, tesscontrol, tessevaluation, geometry, fragment, compute, raygen, intersect, anyhit, closesthit, miss, callable, task or mesh">,
+  Values<"vertex,vert,tesscontrol,tesc,tessevaluation,tese,geometry,geom,fragment,frag,compute,comp,raygen,rgen,intersect,rint,anyhit,rahit,closesthit,rchit,miss,rmiss,callable,rcall,task,mesh">,
+  NormalizedValuesScope<"LangOptions">,
+  NormalizedValues<["GLSL_StageVertex", "GLSL_StageVertex", "GLSL_StageTessControl", "GLSL_StageTessControl", "GLSL_StageTessEvaluation", "GLSL_StageTessEvaluation", "GLSL_StageGeometry", "GLSL_StageGeometry", "GLSL_StageFragment", "GLSL_StageFragment", "GLSL_StageCompute", "GLSL_StageCompute", "GLSL_StageRayGeneration", "GLSL_StageRayGeneration", "GLSL_StageRayIntersect", "GLSL_StageRayIntersect", "GLSL_StageRayAnyHit", "GLSL_StageRayAnyHit", "GLSL_StageRayClosestHit", "GLSL_StageRayClosestHit", "GLSL_StageRayMiss", "GLSL_StageRayMiss", "GLSL_StageRayCallable", "GLSL_StageRayCallable", "GLSL_StageTask", "GLSL_StageMesh"]>,
+  MarshallingInfoEnum<LangOpts<"GLSLStage">, "GLSL_StageUnset">;
 def fshort_wchar : Flag<["-"], "fshort-wchar">, Group<f_Group>,
   HelpText<"Force wchar_t to be a short unsigned int">;
 def fno_short_wchar : Flag<["-"], "fno-short-wchar">, Group<f_Group>,
@@ -9306,15 +9313,8 @@ def finclude_default_header : Flag<["-"], "finclude-default-header">,
 def fdeclare_opencl_builtins : Flag<["-"], "fdeclare-opencl-builtins">,
   HelpText<"Add OpenCL builtin function declarations (experimental)">;
 
-def fshader_stage_EQ : Joined<["-"], "fshader-stage=">,
-  HelpText<"Shader stage of a GLSL input: vertex, tesscontrol, tessevaluation, geometry, fragment, compute, raygen, intersect, anyhit, closesthit, miss, callable, task or mesh">,
-  Values<"vertex,vert,tesscontrol,tesc,tessevaluation,tese,geometry,geom,fragment,frag,compute,comp,raygen,rgen,intersect,rint,anyhit,rahit,closesthit,rchit,miss,rmiss,callable,rcall,task,mesh">,
-  NormalizedValuesScope<"LangOptions">,
-  NormalizedValues<["GLSL_StageVertex", "GLSL_StageVertex", "GLSL_StageTessControl", "GLSL_StageTessControl", "GLSL_StageTessEvaluation", "GLSL_StageTessEvaluation", "GLSL_StageGeometry", "GLSL_StageGeometry", "GLSL_StageFragment", "GLSL_StageFragment", "GLSL_StageCompute", "GLSL_StageCompute", "GLSL_StageRayGeneration", "GLSL_StageRayGeneration", "GLSL_StageRayIntersect", "GLSL_StageRayIntersect", "GLSL_StageRayAnyHit", "GLSL_StageRayAnyHit", "GLSL_StageRayClosestHit", "GLSL_StageRayClosestHit", "GLSL_StageRayMiss", "GLSL_StageRayMiss", "GLSL_StageRayCallable", "GLSL_StageRayCallable", "GLSL_StageTask", "GLSL_StageMesh"]>,
-  MarshallingInfoEnum<LangOpts<"GLSLStage">, "GLSL_StageUnset">;
-
 def fglsl_stage_from_pragma : Flag<["-"], "fglsl-stage-from-pragma">,
-  HelpText<"The shader stage of a GLSL input came from its #pragma shader_stage, as in a file named .glsl: that pragma is checked then">,
+  HelpText<"The shader stage of a GLSL input came from its #pragma shader_stage: that pragma is checked then">,
   MarshallingInfoFlag<LangOpts<"GLSLStageFromPragma">>;
 
 def fhlsl_strict_availability : Flag<["-"], "fhlsl-strict-availability">,

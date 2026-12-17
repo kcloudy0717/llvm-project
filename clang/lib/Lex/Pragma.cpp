@@ -2247,11 +2247,11 @@ struct PragmaMetalHandler : public PragmaNamespace {
 };
 
 /// PragmaGLSLShaderStageHandler - "\#pragma shader_stage(<stage>)" names the
-/// stage of a GLSL file whose name does not, as glslc reads it. The driver has
-/// read the pragma to tell the compiler the stage, so what is left is to see
-/// that the shader agrees with itself: the first of these pragmas comes before
-/// any code, and no other one names another stage. A file whose name says the
-/// stage has nothing of it, as glslc has nothing.
+/// stage of a GLSL file, over the one its name gives, as glslc reads it. The
+/// driver has read the pragma to tell the compiler the stage, so what is left
+/// is to see that the shader agrees with itself: the first of these pragmas
+/// comes before any code, and no other one names another stage. A file that
+/// says its stage with -fshader-stage has nothing of the pragma.
 struct PragmaGLSLShaderStageHandler : public PragmaHandler {
   PragmaGLSLShaderStageHandler() : PragmaHandler("shader_stage") {}
 

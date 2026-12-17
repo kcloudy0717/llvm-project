@@ -1344,9 +1344,10 @@ void NumericLiteralParser::ParseDecimalOrOctalCommon(SourceLocation TokLoc){
   // the code is using an incorrect base.
   if (isHexDigit(*s) && *s != 'e' && *s != 'E' &&
       !isValidUDSuffix(LangOpts, StringRef(s, ThisTokEnd - s))) {
-    Diags.Report(
+        Diags.Report(
         Lexer::AdvanceToTokenCharacter(TokLoc, s - ThisTokBegin, SM, LangOpts),
-        diag::err_invalid_digit)
+        LangOpts.GLSL && radix == 8 ? diag::err_pp_glsl_octal_digit
+                                    : diag::err_invalid_digit)
         << StringRef(s, 1) << (radix == 8 ? 1 : 0);
     hadError = true;
     return;

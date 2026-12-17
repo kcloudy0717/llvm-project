@@ -16,6 +16,7 @@
 #include "clang/AST/Decl.h"
 #include "clang/AST/Expr.h"
 #include "clang/AST/ExprCXX.h"
+#include "clang/AST/RecordLayout.h"
 #include "clang/AST/Stmt.h"
 #include "clang/AST/Type.h"
 #include "clang/Basic/DiagnosticSema.h"
@@ -853,6 +854,18 @@ unsigned componentCount(QualType T) {
   return 1;
 }
 
+// Whether \p T is a sampler, an image or a texture, or a structure with one inside.
+static bool holdsSampler(QualType T) {
+  T = T.getCanonicalType();
+  if (const auto *Record = T->getAsRecordDecl())
+    return Record->field_empty() || llvm::any_of(Record->fields(), [](const FieldDecl *F) {
+      return holdsSampler(F->getType());
+    });
+  if (const auto *Array = T->getAsArrayTypeUnsafe())
+    return holdsSampler(Array->getElementType());
+  return false;
+}
+
 // The operands of `LHS Opc RHS`, both read, brought to the types the
 // operation takes them in, and the type of its result; or no type when the
 // operation takes them in none.
@@ -864,8 +877,9 @@ QualType checkOperation(Sema &S, SemaGLSL &GLSL, BinaryOperatorKind Opc,
   ScalarRank R = rankOf(elementsAre(Common));
   auto fail = [&]() {
     S.Diag(Loc, diag::err_glsl_binary_operands)
-        << BinaryOperator::getOpcodeStr(Opc) << A << B
-        << LHS.get()->getSourceRange() << RHS.get()->getSourceRange();
+        << BinaryOperator::getOpcodeStr(Opc) << GLSL.typeString(LHS.get())
+        << GLSL.typeString(RHS.get()) << LHS.get()->getSourceRange()
+        << RHS.get()->getSourceRange();
     return QualType();
   };
   auto bring = [&]() {
@@ -964,11 +978,15 @@ QualType checkOperation(Sema &S, SemaGLSL &GLSL, BinaryOperatorKind Opc,
     bring();
     return Context.BoolTy;
 
-  case BO_EQ:
+    case BO_EQ:
   case BO_NE:
     if (Context.hasSameUnqualifiedType(A, B)) {
-      if (!canCompare(A))
+      if (!canCompare(A)) {
+        if (holdsSampler(A))
+          S.Diag(Loc, diag::err_glsl_cannot_use_samplers)
+              << BinaryOperator::getOpcodeStr(Opc);
         return fail();
+      }
       return Context.BoolTy;
     }
     if (Common.isNull())
@@ -988,9 +1006,516 @@ QualType checkOperation(Sema &S, SemaGLSL &GLSL, BinaryOperatorKind Opc,
   }
 }
 
+// ---- The words of the reference compiler for a type ----
+//
+// TType::getCompleteString of glslang: the layout and the flags of what is
+// read, its storage, then the dimensions, the precision and the base type,
+// `layout( binding=0) uniform highp sampler2D`, ` temp highp 4-component
+// vector of float`. What it says of a type in a message is this, in quotes.
+
+// The word of a scalar, as TType::getBasicString has it; empty for the others.
+StringRef basicWordOf(QualType T) {
+  if (const auto *B = T.isNull() ? nullptr : T->getAs<BuiltinType>()) {
+    switch (B->getKind()) {
+    case BuiltinType::Float:     return "float";
+    case BuiltinType::Int:       return "int";
+    case BuiltinType::UInt:      return "uint";
+    case BuiltinType::Bool:      return "bool";
+    case BuiltinType::Double:    return "double";
+    case BuiltinType::Float16:
+    case BuiltinType::Half:      return "float16_t";
+    case BuiltinType::SChar:     return "int8_t";
+    case BuiltinType::UChar:     return "uint8_t";
+    case BuiltinType::Short:     return "int16_t";
+    case BuiltinType::UShort:    return "uint16_t";
+    case BuiltinType::LongLong:  return "int64_t";
+    case BuiltinType::ULongLong: return "uint64_t";
+    case BuiltinType::Void:      return "void";
+    default:                     return {};
+    }
+  }
+  return {};
+}
+
+// The word of a built-in variable, as GetBuiltInVariableString has it, where
+// it is not its name in GLSL without `gl_`.
+constexpr std::pair<StringRef, StringRef> BUILT_IN_WORDS[] = {
+    {"gl_DrawID", "DrawId"},
+    {"gl_FrontFacing", "Face"},
+    {"gl_PatchVerticesIn", "PatchVertices"},
+    {"gl_SampleID", "SampleId"},
+    {"gl_SampleMask", "SampleMaskIn"},
+};
+
+// The word of a built-in variable, by its name in GLSL.
+StringRef builtInWordOf(StringRef Name) {
+  for (const auto &[OfGLSL, Word] : BUILT_IN_WORDS)
+    if (OfGLSL == Name)
+      return Word;
+  return Name.starts_with("gl_") ? Name.substr(3) : StringRef();
+}
+
+// The words the reference compiler reserves, as its ReservedSet has them; a
+// keyword of C++ that is not here it reads as a name.
+constexpr StringRef RESERVED_WORDS[] = {
+    "common", "partition", "active", "asm", "class", "union", "enum",
+    "typedef", "template", "this", "goto", "public", "static", "extern",
+    "external", "interface", "long", "short", "half", "fixed", "unsigned",
+    "input", "output", "hvec2", "hvec3", "hvec4", "fvec2", "fvec3", "fvec4",
+    "sampler3DRect", "filter", "sizeof", "cast", "namespace", "using"};
+
+// The built-in variables the reference compiler names where it names a
+// storage: GetStorageQualifierString has each of these for its own.
+constexpr StringRef NAMED_STORAGES[] = {"gl_Position", "gl_PointSize", "gl_ClipVertex",
+                                        "gl_FragCoord",  "gl_FrontFacing", "gl_PointCoord",
+                                        "gl_FragDepth"};
+
+// Whether \p D is one the built-in library declares.
+bool isBuiltInDecl(const Decl *D) {
+  return D && D->getASTContext().getSourceManager().isInSystemHeader(
+                  D->getLocation());
+}
+
+// What \p E is made of: whether every leaf of it is a literal or a const, what
+// the reference compiler folds to a constant, and whether a leaf is a
+// variable, a parameter or a member, which gives the expression the precision
+// of its type.
+void leavesOf(const Expr *E, bool &AllConst, bool &HasVariable) {
+  E = E ? E->IgnoreParenCasts() : nullptr;
+  if (!E)
+    return;
+  switch (E->getStmtClass()) {
+  case Expr::FloatingLiteralClass:
+  case Expr::IntegerLiteralClass:
+  case Expr::CharacterLiteralClass:
+  case Expr::CXXBoolLiteralExprClass:
+  case Expr::ImaginaryLiteralClass:
+  case Expr::StringLiteralClass:
+  case Expr::ConstantExprClass:
+    return;
+
+  case Expr::DeclRefExprClass: {
+    const auto *D = cast<DeclRefExpr>(E)->getDecl();
+    if (isa<EnumConstantDecl>(D))
+      return;
+    HasVariable = true;
+    AllConst = AllConst && isa<ValueDecl>(D) &&
+               cast<ValueDecl>(D)->getType().isConstQualified();
+    return;
+  }
+  case Expr::MemberExprClass: {
+    HasVariable = true;
+    const auto *M = cast<MemberExpr>(E);
+    const auto *F = dyn_cast<FieldDecl>(M->getMemberDecl());
+    AllConst = AllConst && F && !F->isMutable();
+    leavesOf(M->getBase(), AllConst, HasVariable);
+    return;
+  }
+  case Expr::ArraySubscriptExprClass: {
+    const auto *S = cast<ArraySubscriptExpr>(E);
+    leavesOf(S->getBase(), AllConst, HasVariable);
+    leavesOf(S->getIdx(), AllConst, HasVariable);
+    return;
+  }
+  case Expr::ExtVectorElementExprClass:
+    leavesOf(cast<ExtVectorElementExpr>(E)->getBase(), AllConst, HasVariable);
+    return;
+
+  case Expr::InitListExprClass:
+    for (const auto *I : cast<InitListExpr>(E)->inits())
+      leavesOf(I, AllConst, HasVariable);
+    return;
+
+  case Expr::CallExprClass: {
+    const auto *C = cast<CallExpr>(E);
+    const auto *F = C->getDirectCallee();
+    // A function of the shader is read, a built-in reads what it is given.
+    AllConst = AllConst && F && isBuiltInDecl(F);
+    HasVariable = HasVariable || (F && !isBuiltInDecl(F));
+    for (const auto *A : C->arguments())
+      leavesOf(A, AllConst, HasVariable);
+    return;
+  }
+
+  case Expr::UnaryOperatorClass:
+    leavesOf(cast<UnaryOperator>(E)->getSubExpr(), AllConst, HasVariable);
+    return;
+  case Expr::BinaryOperatorClass: {
+    const auto *B = cast<BinaryOperator>(E);
+    leavesOf(B->getLHS(), AllConst, HasVariable);
+    leavesOf(B->getRHS(), AllConst, HasVariable);
+    return;
+  }
+  case Expr::ConditionalOperatorClass: {
+    const auto *C = cast<ConditionalOperator>(E);
+    leavesOf(C->getCond(), AllConst, HasVariable);
+    leavesOf(C->getTrueExpr(), AllConst, HasVariable);
+    leavesOf(C->getFalseExpr(), AllConst, HasVariable);
+    return;
+  }
+  default:
+    if (const auto *Cast = dyn_cast<CastExpr>(E)) {
+      leavesOf(Cast->getSubExpr(), AllConst, HasVariable);
+      return;
+    }
+    AllConst = false;
+  }
+}
+
 } // namespace
 
 SemaGLSL::SemaGLSL(Sema &S) : SemaBase(S) {}
+
+StringRef SemaGLSL::storageWrittenAs(const ParsedAttributesView &Qualifiers) {
+  for (const ParsedAttr &Qualifier : Qualifiers)
+    if (Qualifier.getKind() == ParsedAttr::AT_GLSLStorage && Qualifier.getAttrName())
+      return Qualifier.getAttrName()->getName();
+  return {};
+}
+
+bool SemaGLSL::isBlockOfStorage(const RecordDecl &Block, StringRef Storage) {
+  const auto *Written = Block.getAttr<GLSLStorageAttr>();
+  return Written && Storage == nameOfStorage(storageOf(Written));
+}
+
+bool SemaGLSL::isReservedWord(StringRef Word) {
+  return llvm::is_contained(RESERVED_WORDS, Word);
+}
+
+void SemaGLSL::diagnoseKeyword(SourceLocation Loc, StringRef Word) {
+  Diag(Loc, isReservedWord(Word) ? diag::err_glsl_reserved_word
+                                 : diag::err_glsl_undeclared)
+      << Word;
+}
+
+std::string SemaGLSL::typeString(const Expr *E, bool Quoted) {
+  QualType T;
+  TypeWords W;
+  if (!E || !describe(E, T, W))
+    return Quoted ? "''" : "";
+  const std::string S = completeString(T, W, {});
+  return Quoted ? "'" + S + "'" : S;
+}
+
+std::string SemaGLSL::typeString(QualType T, bool Quoted, StringRef Storage) {
+  TypeWords W;
+  W.Storage = Storage;
+  W.Precision = precisionOf(nullptr, T);
+  const std::string S = completeString(T.getUnqualifiedType(), W, {});
+  return Quoted ? "'" + S + "'" : S;
+}
+
+std::string SemaGLSL::typeString(const ValueDecl *D, bool Quoted) {
+  if (!D)
+    return Quoted ? "''" : "";
+  TypeWords W;
+  describe(D, W);
+  const std::string S = completeString(D->getType(), W, {});
+  return Quoted ? "'" + S + "'" : S;
+}
+
+// The word of a storage qualifier.
+static StringRef wordOfStorage(const GLSLStorageAttr *A) {
+  return A->isUniform()  ? "uniform"
+         : A->isBuffer() ? "buffer"
+         : A->isShared() ? "shared"
+         : A->isIn()     ? "in"
+         : A->isOut()    ? "out"
+                         : "inout";
+}
+
+// The layout written on \p D as the reference compiler prints it, what comes
+// between `layout(` and `)`: the identifiers that take a value, in the order
+// it prints them, then the others. \p Member is a member of the block \p D,
+// which the packing of the block places.
+static std::string layoutStringOf(const Decl *D, ASTContext &C,
+                                  const FieldDecl *Member) {
+  SmallVector<LayoutIdentifier, 4> Ids;
+  layoutIdentifiers(D, Ids);
+  static constexpr StringRef VALUED[] = {
+      "location",              "component", "index",  "set",
+      "binding",               "stream",    "offset", "align",
+      "input_attachment_index", "constant_id", "xfb_buffer",
+      "xfb_offset",            "xfb_stride"};
+  static constexpr StringRef PACKINGS[] = {"std140", "std430", "scalar", "packed", "shared"};
+  const auto has = [&](StringRef Name) {
+    return llvm::any_of(
+        Ids, [&](const LayoutIdentifier &I) { return I.Name->isStr(Name); });
+  };
+  const auto number = [&](StringRef Name) -> std::optional<int64_t> {
+    for (const LayoutIdentifier &I : Ids)
+      if (I.Name->isStr(Name) && I.Value) {
+        Expr::EvalResult R;
+        if (I.Value->EvaluateAsInt(R, C))
+          return R.Val.getInt().getSExtValue();
+      }
+    return std::nullopt;
+  };
+  const auto *Block = cast<RecordDecl>(D);
+  const bool Packing = llvm::any_of(PACKINGS, has);
+  const bool Placed = Member && Packing && Block->isCompleteDefinition();
+
+  std::string S;
+  for (StringRef Name : VALUED) {
+    // The offset of a member of a packed block is the packing's, where none
+    // is written.
+    if (Name == "offset" && Placed && !number(Name)) {
+      const ASTRecordLayout &Layout = C.getASTRecordLayout(Block);
+      S += " offset=" +
+           std::to_string(Layout.getFieldOffset(Member->getFieldIndex()) / 8);
+    } else if (const auto V = number(Name)) {
+      S += " " + Name.str() + "=" + std::to_string(*V);
+    }
+  }
+  // The order of a matrix: the one written, else the column-major one of a
+  // packing.
+  if (has("row_major"))
+    S += " row_major";
+  else if (has("column_major") || Packing)
+    S += " column_major";
+  for (StringRef Name : PACKINGS)
+    if (has(Name))
+      S += " " + Name.str();
+  for (StringRef Name : {"push_constant", "buffer_reference"})
+    if (has(Name))
+      S += " " + Name.str();
+  return S;
+}
+
+// The flags of \p D the reference compiler prints before a type, in its
+// order; an input of a fragment shader and an output of any other shader are
+// smooth where nothing else is written.
+static void flagsOf(const Decl *D, StringRef Storage,
+                    LangOptions::GLSLShaderStage Stage,
+                    SmallVectorImpl<StringRef> &Flags) {
+  if (D->hasAttr<GLSLInvariantAttr>())
+    Flags.push_back("invariant");
+  for (const auto *X : D->specific_attrs<GLSLAuxiliaryAttr>())
+    if (X->isCentroid())
+      Flags.push_back("centroid");
+  if (D->hasAttr<GLSLInterpolationAttr>()) {
+    for (const auto *I : D->specific_attrs<GLSLInterpolationAttr>())
+      Flags.push_back(I->isSmooth() ? "smooth"
+                                   : I->isFlat() ? "flat" : "noperspective");
+  } else if (Storage == "in" && Stage == LangOptions::GLSL_StageFragment ||
+             Storage == "out" && Stage != LangOptions::GLSL_StageFragment) {
+    Flags.push_back("smooth");
+  }
+  for (const auto *X : D->specific_attrs<GLSLAuxiliaryAttr>())
+    if (X->isPatch())
+      Flags.push_back("patch");
+  for (const auto *X : D->specific_attrs<GLSLAuxiliaryAttr>())
+    if (X->isSample())
+      Flags.push_back("sample");
+  for (const auto *M : D->specific_attrs<GLSLMemoryAttr>())
+    Flags.push_back(M->isCoherent()             ? "coherent"
+                    : M->isRestrict()           ? "restrict"
+                    : M->isReadonly()           ? "readonly"
+                    : M->isWriteonly()          ? "writeonly"
+                    : M->isNontemporal()        ? "nontemporal"
+                    : M->isSubgroupuniformEXT() ? "subgroupuniformEXT"
+                                                : "nonuniform");
+  if (const auto *Value = dyn_cast<ValueDecl>(D))
+    if (Value->getType().isVolatileQualified())
+      Flags.push_back("volatile");
+}
+
+void SemaGLSL::describe(const ValueDecl *D, TypeWords &W) const {
+  const auto *Field = dyn_cast<FieldDecl>(D);
+  if (const auto *Indirect = dyn_cast<IndirectFieldDecl>(D))
+    Field = Indirect->getAnonField();
+  const auto *V = dyn_cast<VarDecl>(D);
+  const bool BuiltIn = isBuiltInDecl(D);
+
+  // A built-in variable the reference compiler names where it names a storage.
+  if (BuiltIn && D->getIdentifier() &&
+      llvm::is_contained(NAMED_STORAGES, D->getName())) {
+    W.Storage = D->getName();
+    W.BuiltIn = builtInWordOf(D->getName());
+    return;
+  }
+
+  ASTContext &C = SemaRef.Context;
+  // The block of a member, and the block of an instance: its storage is the
+  // member's, and its layout, with where the packing places the member.
+  const RecordDecl *Block = nullptr;
+  if (Field)
+    Block = dyn_cast<RecordDecl>(Field->getDeclContext());
+  else if (V)
+    Block = V->getType()->getAsRecordDecl();
+  if (Block && !Block->hasAttr<GLSLStorageAttr>())
+    Block = nullptr;
+  if (Block) {
+    W.Storage = wordOfStorage(Block->getAttr<GLSLStorageAttr>());
+    const std::string Layout = layoutStringOf(Block, C, Field);
+    W.Layout = Layout.empty() ? "" : "layout(" + Layout + ")";
+  } else if (Field) {
+    // A member of a structure: the reference compiler gives it the global
+    // storage, wherever the structure is declared.
+    W.Storage = "global";
+  } else if (V) {
+    const auto *A = V->getAttr<GLSLStorageAttr>();
+    if (isa<ParmVarDecl>(V))
+      W.Storage = A && A->isOut() ? "out" : A && A->isInout() ? "inout" : "in";
+    else if (V->getType().isConstQualified())
+      W.Storage = "const";
+    else
+      W.Storage = A ? wordOfStorage(A)
+                    : V->hasLocalStorage() ? "temp" : "global";
+    if (!isa<ParmVarDecl>(V)) {
+      const std::string Layout = layoutStringOf(V, C, nullptr);
+      W.Layout = Layout.empty() ? "" : "layout(" + Layout + ")";
+    }
+  }
+
+  flagsOf(D, W.Storage, SemaRef.getLangOpts().getGLSLStage(), W.Flags);
+
+  // The precision: what is written, else what the type has by default; the
+  // built-in library declares without one.
+  if (!BuiltIn)
+    W.Precision = precisionOf(D, D->getType());
+  if (BuiltIn && Field && D->getIdentifier())
+    W.BuiltIn = builtInWordOf(D->getName());
+}
+
+// The precision of \p D's type: the qualifier written on \p D, else what a
+// precision statement gave its scalar, else highp for float, int and uint.
+StringRef SemaGLSL::precisionOf(const Decl *D, QualType T) const {
+  if (D)
+    for (const auto *P : D->specific_attrs<GLSLPrecisionAttr>())
+      return P->isHighp() ? "highp" : P->isMediump() ? "mediump" : "lowp";
+    const QualType Scalar = elementsAre(
+      SemaRef.Context.getBaseElementType(T.getUnqualifiedType().getCanonicalType()));
+  if (const auto It = DefaultPrecision.find(Scalar); It != DefaultPrecision.end())
+    return It->second;
+  if (isOpaqueType(Scalar))
+    return "highp";
+  switch (rankOf(Scalar)) {
+  case Float:
+  case Int:
+  case UInt: return "highp";
+  default:   return {};
+  }
+}
+
+// The type of \p E and the words the reference compiler gives it.
+bool SemaGLSL::describe(const Expr *E, QualType &T, TypeWords &W) const {
+  if (!E)
+    return false;
+    T = E->getType().getUnqualifiedType();
+  E = E->IgnoreParenCasts();
+
+  // What is read through a name, or through a member of what a name names,
+  // has the words of what it reads.
+  const auto *Ref = dyn_cast<DeclRefExpr>(E);
+  const auto *Member = dyn_cast<MemberExpr>(E);
+  if (Ref || Member) {
+    const auto *D =
+        dyn_cast<ValueDecl>(Ref ? Ref->getDecl() : Member->getMemberDecl());
+    if (D) {
+      describe(D, W);
+      T = D->getType().getUnqualifiedType();
+      return true;
+    }
+  }
+
+  // What the literals and the consts make is a constant.
+  bool AllConst = true, HasVariable = false;
+  leavesOf(E, AllConst, HasVariable);
+  if (AllConst) {
+    W.Storage = "const";
+    if (HasVariable)
+      W.Precision = precisionOf(nullptr, T);
+    return true;
+  }
+
+  // A call: what a built-in gives has the words of its first argument; what a
+  // function of the shader gives has the words of its return type.
+  if (const auto *Call = dyn_cast<CallExpr>(E)) {
+    const auto *F = Call->getDirectCallee();
+    if (F && !isBuiltInDecl(F)) {
+      W.Storage = "global";
+      W.Precision = precisionOf(F, F->getReturnType());
+      return true;
+    }
+    if (Call->getNumArgs() && describe(Call->getArg(0), T, W)) {
+      T = Call->getType().getUnqualifiedType();
+      return true;
+    }
+  }
+
+  // The rest is a temporary, with the precision of what it is made of.
+  W.Storage = "temp";
+  if (HasVariable)
+    W.Precision = precisionOf(nullptr, T);
+  return true;
+}
+
+// What the reference compiler calls the type \p T with the words \p W: a
+// structure and a block name their members, and a member is named \p Name.
+std::string SemaGLSL::completeString(QualType T, const TypeWords &W,
+                                     StringRef Name) const {
+  std::string S = W.Layout;
+  for (StringRef F : W.Flags)
+    S += " " + F.str();
+  if (!W.Storage.empty())
+    S += " " + W.Storage.str();
+
+  // The dimensions, the outer first, then the precision, then the shape.
+  SmallVector<const ArrayType *, 2> Arrays;
+  QualType Element = T;
+  while (const auto *A = Element->getAsArrayTypeUnsafe()) {
+    Arrays.push_back(A);
+    Element = A->getElementType();
+  }
+  for (const auto *A : Arrays) {
+    if (const auto *CA = dyn_cast<ConstantArrayType>(A))
+      S += " " + std::to_string(CA->getSize().getZExtValue()) +
+           "-element array of";
+    else
+      S += " unsized 1-element array of";
+  }
+  if (!W.Precision.empty())
+    S += " " + W.Precision.str();
+  if (const auto *M = Element->getAs<ConstantMatrixType>())
+    S += " " + std::to_string(M->getNumColumns()) + "X" +
+         std::to_string(M->getNumRows()) + " matrix of";
+    else if (const auto *V = Element->getAs<VectorType>())
+    S += " " + std::to_string(V->getNumElements()) + "-component vector of";
+  Element = elementsAre(Element);
+
+  // The base: a scalar, an opaque type by the name it is written with, a
+  // structure or a block with its members.
+  const RecordDecl *Record = Element->getAsRecordDecl();
+  if (StringRef Base = basicWordOf(Element); !Base.empty()) {
+    S += " " + Base.str();
+  } else if (Record && Record->field_empty()) {
+    StringRef Written = Record->getName();
+    if (const auto *TD = T->getAs<TypedefType>())
+      if (TD->getDecl()->getUnderlyingType()->getAsRecordDecl() == Record)
+        Written = TD->getDecl()->getName();
+    S += " " + Written.str();
+  } else if (Record) {
+    S += Record->hasAttr<GLSLStorageAttr>() ? " block{" : " structure{";
+    bool First = true;
+    for (const auto *F : Record->fields()) {
+      TypeWords FW;
+      describe(F, FW);
+      S += First ? "" : ", ";
+      First = false;
+      S += completeString(F->getType(), FW, F->getName());
+    }
+    S += "}";
+  } else {
+    S += " " + T.getAsString(SemaRef.Context.getPrintingPolicy());
+  }
+
+  if (!W.BuiltIn.empty())
+    S += " " + W.BuiltIn.str();
+  if (!Name.empty())
+    S += " " + Name.str();
+  return S;
+}
 
 bool SemaGLSL::checkExtension(Sema &S, NamedDecl *D, SourceLocation Loc) {
   // The built-in header declares what an extension provides whatever be asked
@@ -1047,8 +1572,8 @@ ExprResult SemaGLSL::BuildLogicalXor(SourceLocation OpLoc, ExprResult LHS,
   QualType RHSType = RHS.get()->getType();
   if (!LHSType->isBooleanType() || !RHSType->isBooleanType()) {
     Diag(OpLoc, diag::err_glsl_binary_operands)
-        << "^^" << LHSType << RHSType << LHS.get()->getSourceRange()
-        << RHS.get()->getSourceRange();
+        << "^^" << typeString(LHS.get()) << typeString(RHS.get())
+        << LHS.get()->getSourceRange() << RHS.get()->getSourceRange();
     return ExprError();
   }
   // Both operands are evaluated, so this is `!=` on the two bools.
@@ -1102,7 +1627,7 @@ ExprResult SemaGLSL::ActOnLengthCall(Expr *Base, SourceLocation DotLoc,
     return new (SemaRef.Context)
         OpaqueValueExpr(DotLoc, SemaRef.Context.IntTy, VK_PRValue, OK_Ordinary);
   } else {
-    Diag(NameLoc, diag::err_glsl_length_type) << Type << Range;
+    Diag(NameLoc, diag::err_glsl_length_type) << typeString(Base, false) << Range;
     return ExprError();
   }
 
@@ -1320,7 +1845,10 @@ ExprResult SemaGLSL::buildVectorConstructor(TypeSourceInfo *TInfo,
       return ExprError();
     }
     Expr *Scalar = convertTo(SemaRef, Args[0], Elements);
-    return SemaRef.ImpCastExprToType(Scalar, Ty, CK_VectorSplat);
+    // The cast that it is wraps the splat, so that the expression is written
+    // where the constructor is, and not where its argument is alone.
+    return castTo(TInfo, SemaRef.ImpCastExprToType(Scalar, Ty, CK_VectorSplat).get(),
+                  LParenLoc, RParenLoc);
   }
 
   SmallVector<Expr *, 16> Components;
@@ -1490,7 +2018,7 @@ ExprResult SemaGLSL::buildStructConstructor(TypeSourceInfo *TInfo,
     }
     if (Converted.isUnset() || Converted.isInvalid()) {
       Diag(Arg->getBeginLoc(), diag::err_glsl_ctor_argument)
-          << (I + 1) << A << F << Arg->getSourceRange();
+          << (I + 1) << typeString(Arg) << typeString(F) << Arg->getSourceRange();
       Diag(LParenLoc, diag::err_glsl_ctor_struct) << Ty;
       return ExprError();
     }
@@ -1502,6 +2030,7 @@ ExprResult SemaGLSL::buildStructConstructor(TypeSourceInfo *TInfo,
   return castTo(TInfo, List, LParenLoc, RParenLoc);
 }
 
+
 QualType SemaGLSL::CheckBinaryOperands(BinaryOperatorKind Opc, ExprResult &LHS,
                                        ExprResult &RHS, SourceLocation Loc,
                                        ExprValueKind &VK, ExprObjectKind &OK,
@@ -1509,6 +2038,11 @@ QualType SemaGLSL::CheckBinaryOperands(BinaryOperatorKind Opc, ExprResult &LHS,
                                        QualType &CompResultTy) {
   ASTContext &Context = SemaRef.Context;
   QualType A = LHS.get()->getType();
+  // A sampler is assigned to by no operation, as the reference compiler has
+  // it, before anything else of the assignment is said.
+    if (Opc == BO_Assign && holdsSampler(A))
+    Diag(LHS.get()->getBeginLoc(), diag::err_glsl_cannot_use_samplers) << "=";
+
 
   if (Opc == BO_Assign) {
     // An array is assigned as a whole, when of the same type.
@@ -1520,8 +2054,8 @@ QualType SemaGLSL::CheckBinaryOperands(BinaryOperatorKind Opc, ExprResult &LHS,
       if (!A->isArrayType() || !B->isArrayType() ||
           !Context.hasSameUnqualifiedType(A, B)) {
         Diag(Loc, diag::err_glsl_convert)
-            << "=" << B << A << LHS.get()->getSourceRange()
-            << RHS.get()->getSourceRange();
+            << "assign" << typeString(RHS.get()) << typeString(LHS.get())
+            << LHS.get()->getSourceRange() << RHS.get()->getSourceRange();
         return QualType();
       }
       VK = LHS.get()->getValueKind();
@@ -1537,8 +2071,8 @@ QualType SemaGLSL::CheckBinaryOperands(BinaryOperatorKind Opc, ExprResult &LHS,
     if (!Context.hasSameUnqualifiedType(A, B) &&
         !isImplicitConversion(B.getUnqualifiedType(), To, Conversion)) {
       Diag(Loc, diag::err_glsl_convert)
-          << "=" << B << A << LHS.get()->getSourceRange()
-          << RHS.get()->getSourceRange();
+          << "assign" << typeString(RHS.get()) << typeString(LHS.get())
+          << LHS.get()->getSourceRange() << RHS.get()->getSourceRange();
       return QualType();
     }
     RHS = SemaRef.PerformImplicitConversion(RHS.get(), To,
@@ -1569,8 +2103,8 @@ QualType SemaGLSL::CheckBinaryOperands(BinaryOperatorKind Opc, ExprResult &LHS,
     if (!Context.hasSameUnqualifiedType(R, Back) &&
         !isImplicitConversion(R, Back, Conversion)) {
       Diag(Loc, diag::err_glsl_convert)
-          << "=" << R << Back << LHS.get()->getSourceRange()
-          << RHS.get()->getSourceRange();
+          << "assign" << typeString(RHS.get()) << typeString(LHS.get())
+          << LHS.get()->getSourceRange() << RHS.get()->getSourceRange();
       return QualType();
     }
     RHS = Right;
@@ -1592,8 +2126,9 @@ ExprResult SemaGLSL::CreateUnaryOp(SourceLocation OpLoc, UnaryOperatorKind Opc,
   QualType T = Input->getType();
   ScalarRank R = rankOf(elementsAre(T));
   auto refuse = [&]() {
-    Diag(OpLoc, diag::err_glsl_unary_operand)
-        << UnaryOperator::getOpcodeStr(Opc) << T << Input->getSourceRange();
+        Diag(OpLoc, diag::err_glsl_unary_operand)
+        << UnaryOperator::getOpcodeStr(Opc) << typeString(Input, false)
+        << Input->getSourceRange();
     return ExprError();
   };
 
@@ -1657,8 +2192,8 @@ QualType SemaGLSL::CheckConditionalOperands(ExprResult &Cond, ExprResult &LHS,
   QualType Common = commonType(Context, A, B);
   if (Common.isNull() || isVectorOrMatrix(A) != isVectorOrMatrix(B)) {
     Diag(QuestionLoc, diag::err_glsl_binary_operands)
-        << ":" << A << B << LHS.get()->getSourceRange()
-        << RHS.get()->getSourceRange();
+        << ":" << typeString(LHS.get()) << typeString(RHS.get())
+        << LHS.get()->getSourceRange() << RHS.get()->getSourceRange();
     return QualType();
   }
   LHS = spreadTo(SemaRef, LHS.get(), Common);
@@ -1758,8 +2293,17 @@ bool SemaGLSL::checkLValue(Expr *E, StringRef Op) {
     }
     break;
   }
-  const auto *Ref = dyn_cast<DeclRefExpr>(Name);
+    const auto *Ref = dyn_cast<DeclRefExpr>(Name);
   const auto *V = Ref ? dyn_cast<VarDecl>(Ref->getDecl()) : nullptr;
+  // The member of a block that names no instance is written as the instance
+  // is, and is said by the block's name.
+    StringRef BlockName;
+  if (const auto *Indirect = Ref ? dyn_cast<IndirectFieldDecl>(Ref->getDecl()) : nullptr)
+    if (const auto *Instance = Indirect->getVarDecl())
+      V = Instance;
+  if (V && !V->getDeclName())
+    if (const auto *Block = V->getType()->getAsRecordDecl())
+      BlockName = Block->getName();
   // A parameter is written as any variable is, but a sampler never.
   if (V && isa<ParmVarDecl>(V) && !isOpaqueType(V->getType()))
     V = nullptr;
@@ -1770,32 +2314,42 @@ bool SemaGLSL::checkLValue(Expr *E, StringRef Op) {
   const char *Why = nullptr;
   StringRef Of;
   if (V) {
-    const auto *Storage = V->getAttr<GLSLStorageAttr>();
+        const auto *Storage = V->getAttr<GLSLStorageAttr>();
     if (Storage && !V->getDeclName())
       Storage = attrsOf<GLSLStorageAttr>(V).back();
-    if (V->getDeclName())
-      Of = V->getName();
+    if (!Storage && !V->getDeclName() && V->getType()->getAsRecordDecl())
+      Storage = V->getType()->getAsRecordDecl()->getAttr<GLSLStorageAttr>();
+                                Of = V->getDeclName() ? StringRef(V->getName()) : BlockName;
+    // The built-in header declares `gl_WorkGroupSize` as an input; the
+    // reference compiler has it as a const, and says so without its name.
+    const bool Const = V->getType().isConstQualified() || Of == "gl_WorkGroupSize";
     if (Of == "gl_FragCoord")
       Why = "can't modify gl_FragCoord";
-    else if (Storage && Storage->isUniform())
+    else if (Const) {
+      Of = StringRef();
+      Why = "can't modify a const";
+    } else if (Storage && Storage->isUniform())
       Why = "can't modify a uniform";
     else if (Storage && Storage->isIn())
       Why = "can't modify shader input";
     else if (isOpaqueType(V->getType()))
       Why = "can't modify a sampler";
-    if (Why) {
+        if (Why) {
       // What has no name of its own, the instance of a block that names
       // none, is said without one.
       if (Of.empty())
         Diag(E->getBeginLoc(), diag::err_glsl_lvalue_required)
-            << Op << false << E->getSourceRange();
+                        << Op << Const << E->getSourceRange();
       else
         Diag(E->getBeginLoc(), diag::err_glsl_lvalue_named)
             << Op << Of << Why << E->getSourceRange();
       return true;
     }
   }
-  Of = StringRef();
+    // A parameter is said by its name, as any variable is.
+  Of = Ref && isa<ParmVarDecl>(Ref->getDecl())
+           ? StringRef(cast<NamedDecl>(Ref->getDecl())->getName())
+           : StringRef();
   Expr::isModifiableLvalueResult Kind = E->isModifiableLvalue(SemaRef.Context);
   if (Kind == Expr::MLV_Valid)
     return false;
@@ -1814,10 +2368,27 @@ bool SemaGLSL::checkLValue(Expr *E, StringRef Op) {
   return true;
 }
 
+// What is indexed is an array, a vector or a matrix: anything else is said
+// to be none of them, in the words of the reference compiler, with the name of
+// what is indexed, before the stock rule reads a subscript operator into it.
+bool SemaGLSL::checkSubscriptBase(Expr *Base, SourceLocation LLoc,
+                                  SourceLocation RLoc) {
+  const QualType BT = Base->getType();
+  if (BT->isDependentType() || SemaRef.Context.getAsArrayType(BT) ||
+      BT->isVectorType() || BT->isConstantMatrixType())
+    return false;
+  const auto *Ref = dyn_cast<DeclRefExpr>(Base->IgnoreParenCasts());
+  const IdentifierInfo *Name = Ref ? Ref->getDecl()->getIdentifier() : nullptr;
+  Diag(LLoc, diag::err_glsl_index_not_indexable)
+      << (Name == nullptr) << StringRef(Name ? Name->getName() : "expression")
+      << SourceRange(Base->getBeginLoc(), RLoc);
+  return true;
+}
+
 ExprResult SemaGLSL::ActOnSubscript(Expr *Base, SourceLocation LLoc,
                                     Expr *Index, SourceLocation RLoc) {
   ASTContext &Context = SemaRef.Context;
-  ExprResult B = SemaRef.DefaultFunctionArrayConversion(Base);
+    ExprResult B = SemaRef.DefaultFunctionArrayConversion(Base);
   ExprResult I = SemaRef.DefaultFunctionArrayLvalueConversion(Index);
   if (B.isInvalid() || I.isInvalid())
     return ExprError();
@@ -1857,15 +2428,6 @@ ExprResult SemaGLSL::ActOnSubscript(Expr *Base, SourceLocation LLoc,
     Result = Context.getExtVectorType(M->getElementType(), M->getNumColumns());
     Size = M->getNumRows();
     Kind = 2;
-  } else {
-    // In the words of glslang: the name of what is indexed.
-    const IdentifierInfo *Name = nullptr;
-    if (const auto *Ref = dyn_cast<DeclRefExpr>(Base->IgnoreParenCasts()))
-      Name = Ref->getDecl()->getIdentifier();
-    Diag(LLoc, diag::err_glsl_index_not_indexable)
-        << (Name != nullptr) << StringRef(Name ? Name->getName() : "expression")
-        << Range;
-    return ExprError();
   }
 
   // A constant index is inside.
@@ -1903,13 +2465,21 @@ ExprResult SemaGLSL::ActOnSubscript(Expr *Base, SourceLocation LLoc,
 ExprResult SemaGLSL::ActOnNonRecordMember(Expr *Base, SourceLocation OpLoc,
                                           const DeclarationNameInfo &Member) {
   ASTContext &Context = SemaRef.Context;
-  IdentifierInfo *Name = Member.getName().getAsIdentifierInfo();
-  if (!Name || Base->getType()->isRecordType() || Base->isTypeDependent())
+    IdentifierInfo *Name = Member.getName().getAsIdentifierInfo();
+  if (!Name || Base->isTypeDependent())
     return ExprResult();
   SourceLocation Loc = Member.getLoc();
   StringRef Spelling = Name->getName();
   SourceRange Range(Loc, Loc.getLocWithOffset(Spelling.size()));
   QualType T = Base->getType();
+  // A sampler or a texture has no member at all.
+  if (isOpaqueType(T)) {
+    Diag(Loc, diag::err_glsl_field_not_apply) << Spelling << typeString(Base, false) << Range;
+    return ExprError();
+  }
+  if (T->isRecordType())
+    return ExprResult();
+
 
   // What has a swizzle: a vector, and a scalar, which has 4.20 of the desktop
   // profile alone.
@@ -1920,10 +2490,11 @@ ExprResult SemaGLSL::ActOnNonRecordMember(Expr *Base, SourceLocation OpLoc,
     Elements = V->getElementType();
     Size = V->getNumElements();
   } else if (T->isConstantMatrixType()) {
-    Diag(Loc, diag::err_glsl_field_not_apply) << Name << T << Range;
+    Diag(Loc, diag::err_glsl_field_not_apply)
+        << Spelling << typeString(Base, false) << Range;
     return ExprError();
   } else if (T->isArrayType()) {
-    Diag(Loc, diag::err_glsl_field_array) << Name << Range;
+    Diag(Loc, diag::err_glsl_field_array) << Spelling << Range;
     return ExprError();
   } else if (rankOf(T) != NoRank) {
     const LangOptions &LangOpts = SemaRef.getLangOpts();
@@ -1946,7 +2517,7 @@ ExprResult SemaGLSL::ActOnNonRecordMember(Expr *Base, SourceLocation OpLoc,
   // than four letters, each of one set, and none beyond what has the base.
   static constexpr StringRef Sets[3] = {"xyzw", "rgba", "stpq"};
   if (Spelling.empty() || Spelling.size() > 4) {
-    Diag(Loc, diag::err_glsl_swizzle_too_long) << Name << Range;
+    Diag(Loc, diag::err_glsl_swizzle_too_long) << Spelling << Range;
     return ExprError();
   }
   int Set = -1;
@@ -1959,17 +2530,17 @@ ExprResult SemaGLSL::ActOnNonRecordMember(Expr *Base, SourceLocation OpLoc,
         SetOf = S;
       }
     if (Letter < 0) {
-      Diag(Loc, diag::err_glsl_swizzle_unknown) << Name << Range;
+      Diag(Loc, diag::err_glsl_swizzle_unknown) << Spelling << Range;
       return ExprError();
     }
     if (static_cast<unsigned>(Letter) >= Size) {
-      Diag(Loc, diag::err_glsl_swizzle_range) << Name << Range;
+      Diag(Loc, diag::err_glsl_swizzle_range) << Spelling << Range;
       return ExprError();
     }
     if (Set < 0)
       Set = SetOf;
     else if (SetOf != Set) {
-      Diag(Loc, diag::err_glsl_swizzle_set) << Name << Range;
+      Diag(Loc, diag::err_glsl_swizzle_set) << Spelling << Range;
       return ExprError();
     }
     Indices[N] = Letter;
@@ -2245,7 +2816,7 @@ void SemaGLSL::checkQualifiers(Scope *S, Decl *D) {
            redeclaresBuiltIn(SemaRef, S, V));
       if (!BuiltInAgain)
         Diag(V->getLocation(), diag::err_glsl_reserved_identifier)
-            << V->getDeclName();
+            << V->getName();
     }
 
   // No pointer and no reference: not as a type, and not as what a function
@@ -2341,7 +2912,7 @@ void SemaGLSL::checkQualifiers(Scope *S, Decl *D) {
       for (const auto *A : Storages)
         if (A->isOut() || A->isInout())
           Diag(typeLocation(P), diag::err_glsl_opaque_out_parameter)
-              << P->getType();
+              << P->getType().getAsString();
     return;
   }
 
@@ -2359,20 +2930,20 @@ void SemaGLSL::checkQualifiers(Scope *S, Decl *D) {
     for (const auto *A : Storages)
       if (InBufferBlock || !InBlock)
         Diag(A->getLocation(), diag::err_glsl_qualifiers_on_member)
-            << M->getDeclName();
+            << M->getName();
       else if (storageOf(A) != storageOf(OfBlock))
         Diag(A->getLocation(), diag::err_glsl_member_storage_contradicts)
-            << M->getDeclName();
+            << M->getName();
     auto CheckAuxiliary = [&](const Attr *A, bool Patch) {
       if (Patch && !Tessellation)
         Diag(A->getLocation(), diag::err_glsl_not_in_stage)
             << "patch" << StageName;
       else if (!InBlock)
         Diag(A->getLocation(), diag::err_glsl_qualifiers_on_member)
-            << M->getDeclName();
+            << M->getName();
       else if (InBufferBlock)
         Diag(A->getLocation(), diag::err_glsl_auxiliary_on_block_member)
-            << M->getDeclName();
+            << M->getName();
     };
     for (const auto *A : attrsOf<GLSLInterpolationAttr>(D))
       CheckAuxiliary(A, false);
@@ -2384,7 +2955,7 @@ void SemaGLSL::checkQualifiers(Scope *S, Decl *D) {
     for (const auto *A : attrsOf<GLSLLayoutAttr>(D)) {
       if (!InBlock)
         Diag(A->getLocation(), diag::err_glsl_layout_on_member)
-            << M->getDeclName();
+            << M->getName();
       else if (InBufferBlock && hasLayout("location"))
         Diag(A->getLocation(), diag::err_glsl_location_on_buffer_member);
     }
@@ -2393,7 +2964,7 @@ void SemaGLSL::checkQualifiers(Scope *S, Decl *D) {
         Diag(A->getLocation(), diag::err_glsl_nonuniform_on_member);
       else if (!InBlock)
         Diag(A->getLocation(), diag::err_glsl_memory_on_member)
-            << M->getDeclName();
+            << M->getName();
     }
     // An array of no size is the last member of a storage buffer, alone.
     if (M->getType()->isIncompleteArrayType() &&
@@ -2428,10 +2999,10 @@ void SemaGLSL::checkQualifiers(Scope *S, Decl *D) {
         if (SM.isInSystemHeader(Record->getLocation()) &&
             SemaRef.Context.getAsConstantArrayType(T))
           Diag(V->getLocation(), diag::err_glsl_block_array_size)
-              << Record->getDeclName();
+              << Record->getName();
         if (SM.isInSystemHeader(Record->getLocation()) && !T->isArrayType())
           Diag(V->getLocation(), diag::err_glsl_block_instance_name)
-              << V->getDeclName();
+              << V->getName();
         if (InstancesOfLastBlock > 1)
           Diag(V->getLocation(), diag::err_glsl_syntax_comma);
       }
@@ -2481,7 +3052,7 @@ void SemaGLSL::checkQualifiers(Scope *S, Decl *D) {
         if (!In)
           Diag(A->getLocation(), diag::err_glsl_out_no_64bit);
       if ((isIntegerRank(R) || R == Double) && !Flat)
-        Diag(TypeLoc, diag::err_glsl_must_be_flat) << E << In;
+                Diag(TypeLoc, diag::err_glsl_must_be_flat) << basicWordOf(E) << !In;
       break;
     }
     }
@@ -2559,15 +3130,21 @@ void SemaGLSL::checkQualifiers(Scope *S, Decl *D) {
     }
   }
 
+    // The atomic counters of OpenGL: Vulkan has none, as the reference
+  // compiler says where one is declared.
+  if (const auto *Counter =
+          SemaRef.Context.getBaseElementType(T)->getAsRecordDecl();
+      Counter && Counter->getName() == "atomic_uint")
+    Diag(TypeLoc, diag::err_glsl_atomic_uint);
   // An opaque type is in a uniform variable, which says its binding, or in a
   // parameter.
-  if (isOpaqueType(SemaRef.Context.getBaseElementType(T))) {
+  else if (isOpaqueType(SemaRef.Context.getBaseElementType(T))) {
     // In a function, the storage is said of first, as the reference compiler
     // does.
     if (Local && Storages.empty())
-      Diag(TypeLoc, diag::err_glsl_opaque_not_allowed) << T << V->getDeclName();
+      Diag(TypeLoc, diag::err_glsl_opaque_not_allowed) << T << V->getName();
     else if (!Local && !hasStorage(GLSLStorageAttr::Uniform))
-      Diag(TypeLoc, diag::err_glsl_opaque_not_allowed) << T << V->getDeclName();
+      Diag(TypeLoc, diag::err_glsl_opaque_not_allowed) << T << V->getName();
     else if (!Local && !hasLayout("binding"))
       Diag(V->getLocation(), diag::err_glsl_binding_required);
   }
@@ -2590,10 +3167,12 @@ void SemaGLSL::checkBlock(Scope *S, RecordDecl *Block) {
   const auto *Storage = Block->getAttr<GLSLStorageAttr>();
   if (!Storage)
     return;
-  const LangOptions &LangOpts = SemaRef.getLangOpts();
+    const LangOptions &LangOpts = SemaRef.getLangOpts();
   LangOptions::GLSLShaderStage Stage = LangOpts.getGLSLStage();
   StringRef StageName = getGLSLShaderStageName(Stage);
   bool Tessellation = isTessellationStage(Stage);
+
+  
 
   // The names of the built-in blocks, which a shader declares again but never
   // names anew.
@@ -2601,7 +3180,7 @@ void SemaGLSL::checkBlock(Scope *S, RecordDecl *Block) {
   if (Block->getName().starts_with("gl_") &&
       !(Previous && SM.isInSystemHeader(Previous->getLocation())))
     Diag(Block->getLocation(), diag::err_glsl_block_name)
-        << Block->getDeclName();
+        << Block->getName();
 
   // What is written on the block is written on the block, not on its members.
   for (const auto *A : attrsOf<GLSLInterpolationAttr>(Block))
@@ -2787,15 +3366,26 @@ void SemaGLSL::checkLayout(const Decl *D) {
   }
 }
 
-void SemaGLSL::checkPrecisionType(DeclSpec &DS, SourceLocation Loc) {
+void SemaGLSL::checkPrecisionType(DeclSpec &DS, SourceLocation Loc,
+                                  const ParsedAttributesView &Precision) {
   Declarator D(DS, ParsedAttributesView::none(), DeclaratorContext::TypeName);
   QualType T = SemaRef.GetTypeForDeclarator(D)->getType();
   if (T.isNull())
     return;
   ScalarRank R = rankOf(T);
-  if (R == Float || R == Int || R == UInt || isOpaqueType(T))
+  if (R != Float && R != Int && R != UInt && !isOpaqueType(T)) {
+    // In the words of the reference compiler: the scalar itself.
+    Diag(Loc, diag::err_glsl_precision_type) << "'" + basicWordOf(elementsAre(T)).str() + "'";
     return;
-  Diag(Loc, diag::err_glsl_precision_type) << T;
+  }
+  // What the statement says is the precision the type has by default.
+  StringRef Word = "highp";
+  for (const ParsedAttr &A : Precision) {
+    StringRef Name = A.getAttrName()->getName();
+    Word = Name == "mediump" ? "mediump" : Name == "lowp" ? "lowp" : "highp";
+  }
+  if (!isOpaqueType(T))
+    DefaultPrecision[elementsAre(T.getCanonicalType())] = Word;
 }
 
 void SemaGLSL::checkTranslationUnit(Sema &S) {
@@ -3058,10 +3648,9 @@ bool SemaGLSL::checkInitList(QualType T, const InitListExpr *List,
   // What is said where the count is wrong: of the item of the list around it,
   // of what is const, or of the initializer itself.
   auto WrongCount = [&](QualType Written, QualType Wanted) {
-    // The types are said by name, in quotes as the reference compiler has
-    // them, and not as clang prints a type.
-    std::string From = "'" + Written.getAsString() + "'";
-    std::string To = "'" + Wanted.getUnqualifiedType().getAsString() + "'";
+        // The types are said as the reference compiler names them: what is
+    // written is a constant, what it initializes a temporary.
+    std::string From = typeString(Written, true, "const"), To = typeString(Wanted);
     if (Param)
       Diag(LBrace, diag::err_glsl_ctor_argument) << Param << From << To;
     else if (Const)
@@ -3093,7 +3682,7 @@ bool SemaGLSL::checkInitList(QualType T, const InitListExpr *List,
             Element->getAsRecordDecl())
           if (!itemFitsType(Context, Item, Element)) {
             Diag(Item->getBeginLoc(), diag::err_glsl_ctor_argument)
-                << (I + 1) << Item->getType() << Element.getUnqualifiedType()
+                << (I + 1) << typeString(Item) << typeString(Element)
                 << Item->getSourceRange();
             Bad = true;
           }
@@ -3252,9 +3841,24 @@ Expr *SemaGLSL::checkInitializer(const VarDecl *V, Expr *Init) {
       Diag(Init->getBeginLoc(), diag::err_glsl_syntax_equal);
       return Init;
     }
-  const auto *List = dyn_cast<InitListExpr>(Init->IgnoreParenCasts());
-  if (!List || !isWrittenList(List))
+    const auto *List = dyn_cast<InitListExpr>(Init->IgnoreParenCasts());
+  if (!List || !isWrittenList(List)) {
+    // What initializes is converted as GLSL converts, and where it is not
+    // that is said once, as the reference compiler says it: the stock rule
+    // would read its own conversion and say it again.
+    // An array of no size takes the size of what initializes it, by the stock rule.
+    const QualType From = Init->getType();
+    ImplicitConversionKind Conversion;
+    if (!From->containsErrors() && !T->containsErrors() && !From->isDependentType() &&
+        !SemaRef.Context.getAsIncompleteArrayType(T) &&
+        !SemaRef.Context.hasSameUnqualifiedType(From, T) &&
+        !isImplicitConversion(From, T, Conversion)) {
+      Diag(V->getLocation(), diag::err_glsl_convert)
+          << "=" << typeString(Init) << typeString(V);
+      return SemaRef.CreateRecoveryExpr(Init->getBeginLoc(), Init->getEndLoc(), {Init}).get();
+    }
     return Init;
+  }
   InitListExpr *Read = nullptr;
   checkInitList(T, List, 0, T.isConstQualified(), Read);
   return Read ? Read : Init;
@@ -3267,7 +3871,7 @@ void SemaGLSL::checkFunctionDeclarator(Sema &S, FunctionDecl *FD) {
   // own: it is made by the rule of its members.
   if (FD->getDeclContext()->isRecord() && !FD->isImplicit())
     Diag(FD->getLocation(), diag::err_glsl_structure_member_function)
-        << FD->getDeclName();
+        << FD->getName();
   // No sampler or image comes back from a function.
   if (isOpaqueType(FD->getReturnType()) && !FD->isImplicit())
     Diag(FD->getBeginLoc(), diag::err_glsl_opaque_return);
@@ -3327,7 +3931,7 @@ void SemaGLSL::checkFunctionBody(Sema &S, FunctionDecl *FD, Stmt *Body) {
   bool Returns = Walk(Body, Callees);
   if (!FD->getReturnType()->isVoidType() && !Returns)
     Diag(FD->getLocation(), diag::err_glsl_function_no_return)
-        << FD->getDeclName();
+        << FD->getName();
 
   // And one that reaches itself by its calls, through the functions defined
   // before it, recurses: a shader has no stack.
@@ -3335,7 +3939,9 @@ void SemaGLSL::checkFunctionBody(Sema &S, FunctionDecl *FD, Stmt *Body) {
   while (!Callees.empty()) {
     const FunctionDecl *F = Callees.pop_back_val();
     if (F->getCanonicalDecl() == FD->getCanonicalDecl()) {
-      Diag(FD->getLocation(), diag::err_glsl_recursion) << FD->getDeclName();
+      Diag(FD->getLocation(), diag::err_glsl_recursion);
+      Diag(FD->getLocation(), diag::note_glsl_recursion)
+          << F->getName() << FD->getName();
       break;
     }
     if (!F->hasBody() || !Visited.insert(F).second)

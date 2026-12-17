@@ -32,8 +32,19 @@ bool Parser::isCXXDeclarationStatement(
   case tok::kw_static_assert:
   case tok::kw__Static_assert:
     return true;
-  case tok::coloncolon:
-  case tok::identifier: {
+    case tok::identifier:
+    // GLSL reads a name that an expression goes on with as an expression,
+    // whatever it is: the reference compiler says of one it does not know
+    // that it is undeclared, and guesses nothing.
+    if (getLangOpts().GLSL &&
+        NextToken().isOneOf(tok::equal, tok::plusequal, tok::minusequal,
+                            tok::starequal, tok::slashequal, tok::percentequal,
+                            tok::ampequal, tok::pipeequal, tok::caretequal,
+                            tok::lessless, tok::period, tok::arrow, tok::l_square,
+                            tok::plusplus, tok::minusminus, tok::semi))
+      return false;
+    [[fallthrough]];
+  case tok::coloncolon: {
     if (DisambiguatingWithExpression) {
       {
         // Suppress access checks: the declaration context of an out-of-line

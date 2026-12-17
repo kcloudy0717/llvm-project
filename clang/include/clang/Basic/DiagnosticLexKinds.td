@@ -826,18 +826,35 @@ def err_pp_line_digit_sequence : Error<
 def err_pp_linemarker_requires_integer : Error<
   "line marker directive requires a positive integer argument">;
 def err_pp_glsl_version_number : Error<
-  "'#version' : must be followed by a version number">;
+    "'#version' : must be followed by version number">;
 def err_pp_glsl_version_bad_profile : Error<
   "'#version' : bad profile name; use es, core, or compatibility">;
 def err_pp_glsl_version_es_unsupported : Error<
-  "'#version' : only version 310 and 320 support the es profile">;
+    "#version: only version 300, 310, and 320 support the es profile">;
+def err_pp_glsl_version_es_required : Error<
+    "#version: versions 300, 310, and 320 require specifying the 'es' profile">;
+def err_pp_glsl_version_es_low : Error<
+    "#version: ES shaders for SPIR-V require version 310 or higher">;
+def err_pp_glsl_version_desktop_low : Error<
+    "Desktop shaders for Vulkan SPIR-V require version 140 or higher">;
+def err_pp_glsl_version_unsupported : Error<"version not supported">;
+def err_pp_glsl_version_trailing : Error<
+    "'#version' : bad tokens following profile -- expected newline">;
 def err_pp_glsl_version_profile_before_150 : Error<
-  "'#version' : versions before 150 do not allow a profile">;
+    "#version: versions before 150 do not allow a profile token">;
 def err_pp_glsl_version_compatibility : Error<
-  "#version: compilation for Vulkan does not support the compatibility profile">;
+    "#version: compilation for SPIR-V does not support the compatibility profile">;
+def err_pp_glsl_missing_endif : Error<"'' : missing #endif">;
+def err_pp_glsl_unterminated_comment : Error<
+    "'comment' : End of input in comment">;
+def err_pp_glsl_elif_after_else : Error<"'#elif' : #elif after #else">;
+def err_pp_glsl_bad_paste : Error<"'##' : not supported for these tokens">;
+def err_pp_glsl_octal_digit : Error<"'' : octal literal digit too large">;
+def err_pp_glsl_error : Error<"'#error' : %0">;
+def warn_pp_glsl_warning : Warning<"'#warning' : %0">;
 def err_pp_glsl_compute_version : Error<
-    "compute shaders require es profile with version 310 or above, or non-es "
-    "profile with version 420 or above">;
+    "#version: compute shaders require es profile with version 310 or above, "
+    "or non-es profile with version 420 or above">;
 def err_pp_glsl_version_not_first : Error<
   "'#version' : must occur first in shader">;
 def err_pp_glsl_version_mismatch : Error<

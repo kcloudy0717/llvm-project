@@ -866,11 +866,21 @@ bool TokenLexer::pasteTokens(Token &LHSTok, ArrayRef<Token> TokenStream,
       // automatically, lexing off the end will return an eof token, and
       // warnings are disabled.  This returns true if the result token is the
       // entire buffer.
-      bool isInvalid = !TL.LexFromRawLexer(Result);
+            bool isInvalid = !TL.LexFromRawLexer(Result);
 
       // If we got an EOF token, we didn't form even ONE token.  For example, we
       // did "/ ## /" to get "//".
       isInvalid |= Result.is(tok::eof);
+
+      // GLSL pastes an identifier with anything, and an operator with what
+      // makes an operator of its own, as its reference compiler has it: the
+      // rest, a number made of numbers included, is refused.
+      isInvalid |= PP.getLangOpts().GLSL && !LHSTok.is(tok::identifier) &&
+                   !LHSTok.isOneOf(tok::equal, tok::exclaim, tok::minus,
+                                   tok::tilde, tok::plus, tok::star, tok::slash,
+                                   tok::percent, tok::less, tok::greater,
+                                   tok::pipe, tok::caret, tok::amp);
+
 
       // If pasting the two tokens didn't form a full new token, this is an
       // error.  This occurs with "x ## +"  and other stuff.  Return with LHSTok
@@ -895,9 +905,13 @@ bool TokenLexer::pasteTokens(Token &LHSTok, ArrayRef<Token> TokenStream,
           // If we're in microsoft extensions mode, downgrade this from a hard
           // error to an extension that defaults to an error.  This allows
           // disabling it.
-          PP.Diag(Loc, PP.getLangOpts().MicrosoftExt ? diag::ext_pp_bad_paste_ms
-                                                     : diag::err_pp_bad_paste)
-              << Buffer;
+                    if (PP.getLangOpts().GLSL)
+            PP.Diag(Loc, diag::err_pp_glsl_bad_paste);
+          else
+            PP.Diag(Loc, PP.getLangOpts().MicrosoftExt
+                              ? diag::ext_pp_bad_paste_ms
+                              : diag::err_pp_bad_paste)
+                << Buffer;
         }
 
         // An error has occurred so exit loop.

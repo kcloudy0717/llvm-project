@@ -605,8 +605,8 @@ Parser::ParseCastExpression(CastParseKind ParseKind, bool isAddressOfOperand,
   // GLSL reserves the keywords of C and C++ that it has not: one written
   // where an expression is, is said and skipped.
   if (isGLSLReservedWord(Tok)) {
-    Diag(Tok, diag::err_glsl_reserved_word)
-        << Tok.getIdentifierInfo()->getName();
+    Actions.GLSL().diagnoseKeyword(Tok.getLocation(),
+        Tok.getIdentifierInfo()->getName());
     ConsumeToken();
     return ExprError();
   }
@@ -1992,8 +1992,8 @@ Parser::ParsePostfixExpressionSuffix(ExprResult LHS) {
         SourceLocation NameLoc = ConsumeToken(); // 'length'
         BalancedDelimiterTracker T(*this, tok::l_paren);
         T.consumeOpen();
-        if (!Tok.is(tok::r_paren)) {
-          Diag(Tok, diag::err_expected) << tok::r_paren;
+                if (!Tok.is(tok::r_paren)) {
+          Diag(NameLoc, diag::err_glsl_method_arguments) << "length";
           T.skipToEnd();
           break;
         }

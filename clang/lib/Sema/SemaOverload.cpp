@@ -14875,6 +14875,18 @@ static ExprResult FinishOverloadedCallExpr(Sema &SemaRef, Scope *S, Expr *Fn,
                                            OverloadCandidateSet::iterator *Best,
                                            OverloadingResult OverloadResult,
                                            bool AllowTypoCorrection) {
+  // GLSL says of a call that matches nothing, or more than one function, what
+  // the reference compiler says, alone.
+  if (SemaRef.getLangOpts().GLSL &&
+      (OverloadResult == OR_No_Viable_Function ||
+       OverloadResult == OR_Ambiguous)) {
+    SemaRef.Diag(ULE->getNameLoc(),
+                 OverloadResult == OR_Ambiguous ? diag::err_glsl_ambiguous_call
+                                                : diag::err_glsl_no_matching_function)
+        << ULE->getName().getAsString();
+    return ExprError();
+  }
+
   switch (OverloadResult) {
   case OR_Success: {
     FunctionDecl *FDecl = (*Best)->Function;

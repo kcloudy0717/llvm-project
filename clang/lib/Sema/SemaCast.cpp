@@ -595,6 +595,15 @@ static bool tryDiagnoseOverloadedCast(Sema &S, CastType CT,
 static void diagnoseBadCast(Sema &S, unsigned msg, CastType castType,
                             CastOperation::OpRangeType opRange, Expr *src,
                             QualType destType, bool listInitialization) {
+  // GLSL has the constructors of its types and no other cast: one written is
+  // an explicit typecast, which an extension provides, as the reference
+  // compiler says.
+  if (S.getLangOpts().GLSL) {
+    S.Diag(src->getExprLoc(), diag::err_glsl_extension_not_requested)
+        << "explicit typecast" << "GL_NV_explicit_typecast";
+    return;
+  }
+
   if (msg == diag::err_bad_cxx_cast_generic &&
       tryDiagnoseOverloadedCast(S, castType, opRange, src, destType,
                                 listInitialization))

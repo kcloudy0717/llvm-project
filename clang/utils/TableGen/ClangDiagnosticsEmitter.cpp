@@ -1454,6 +1454,11 @@ static bool isExemptAtEnd(StringRef Text) {
 }
 
 static void verifyDiagnosticWording(const Record &Diag) {
+  // The diagnostics of GLSL say what the reference compiler says, which ends
+  // its sentences with a period and begins some of them with a capital letter.
+  if (Diag.getName().contains("_glsl_"))
+    return;
+
   StringRef FullDiagText = Diag.getValueAsString("Summary");
 
   auto DiagnoseStart = [&](StringRef Text) {

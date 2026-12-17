@@ -546,8 +546,18 @@ Sema::ActOnCaseExpr(SourceLocation CaseLoc, ExprResult Val) {
   QualType CondType = CondExpr->getType();
 
   auto CheckAndFinish = [&](Expr *E) {
-    if (CondType->isDependentType() || E->isTypeDependent())
+        if (CondType->isDependentType() || E->isTypeDependent())
       return ExprResult(E);
+
+    // GLSL says of a case that is no constant what the reference compiler
+    // says, alone.
+    if (getLangOpts().GLSL) {
+      if (!E->getIntegerConstantExpr(Context)) {
+        Diag(CaseLoc, diag::err_glsl_case_constant)
+            << E->getSourceRange();
+        return ExprError();
+      }
+    }
 
     if (getLangOpts().CPlusPlus11) {
       // C++11 [stmt.switch]p2: the constant-expression shall be a converted
@@ -664,7 +674,7 @@ Sema::ActOnLabelStmt(SourceLocation IdentLoc, LabelDecl *TheDecl,
 
   // GLSL has no labels: the name is one that was never declared.
   if (getLangOpts().GLSL)
-    Diag(IdentLoc, diag::err_glsl_undeclared) << TheDecl->getDeclName();
+    Diag(IdentLoc, diag::err_glsl_undeclared) << TheDecl->getName();
 
   // If the label was multiply defined, reject it now.
   if (TheDecl->getStmt()) {
@@ -1465,7 +1475,9 @@ Sema::ActOnFinishSwitchStmt(SourceLocation SwitchLoc, Stmt *Switch,
 
     if (DefaultStmt *DS = dyn_cast<DefaultStmt>(SC)) {
       if (TheDefaultStmt) {
-        Diag(DS->getDefaultLoc(), diag::err_multiple_default_labels_defined);
+                Diag(DS->getDefaultLoc(), getLangOpts().GLSL
+                                     ? diag::err_glsl_duplicate_default
+                                     : diag::err_multiple_default_labels_defined);
         Diag(TheDefaultStmt->getDefaultLoc(), diag::note_duplicate_case_prev);
 
         // FIXME: Remove the default statement from the switch block so that
@@ -4316,7 +4328,8 @@ StmtResult Sema::BuildReturnStmt(SourceLocation ReturnLoc, Expr *RetValExp,
                         : nullptr;
       } else if (!RetValExp->isTypeDependent()) {
         // C99 6.8.6.4p1 (ext_ since GCC warns)
-        unsigned D = diag::ext_return_has_expr;
+                unsigned D = getLangOpts().GLSL ? diag::err_glsl_void_return
+                                       : diag::ext_return_has_expr;
         if (RetValExp->getType()->isVoidType()) {
           NamedDecl *CurDecl = getCurFunctionOrMethodDecl();
           if (isa<CXXConstructorDecl>(CurDecl) ||

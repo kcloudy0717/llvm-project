@@ -932,7 +932,7 @@ def err_drv_hlsl_bad_shader_unsupported : Error<
 def err_drv_glsl_version_conflict : Error<
   "invalid argument '%0': the file's #version directive says %1">;
 def err_drv_glsl_version_required : Error<
-  "no #version directive in '%0', and no -std= to compile it with">;
+    "#version: ES shaders for SPIR-V require version 310 or higher">;
 def warn_drv_glsl_stage_unknown : Warning<
   "the shader stage of '%0' is not known: neither -fshader-stage nor "
   "#pragma shader_stage() names it, so it is compiled as a vertex shader">;

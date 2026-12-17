@@ -960,6 +960,24 @@ Sema::BuildMemberReferenceExpr(Expr *BaseExpr, QualType BaseExprType,
         (SS.isSet() ? computeDeclContext(SS) : computeDeclContext(BaseType));
     assert(DC);
 
+        // GLSL says of a member a structure has not what the reference compiler
+    // says: the member, and the structure by the name of what has it.
+        if (getLangOpts().GLSL && MemberName.isIdentifier()) {
+      const auto *Base = BaseExpr ? BaseExpr->IgnoreParenCasts() : nullptr;
+      const auto *Of = Base ? dyn_cast<DeclRefExpr>(Base) : nullptr;
+      // A sampler, an image or a texture has no member at all.
+      if (const auto *Record = BaseType->getAsRecordDecl(); Record && Record->field_empty()) {
+        Diag(R.getNameLoc(), diag::err_glsl_field_not_apply)
+            << MemberName.getAsString() << GLSL().typeString(Base, false)
+            << R.getNameLoc();
+        return RetryExpr;
+      }
+      Diag(R.getNameLoc(), diag::err_glsl_no_such_field)
+          << MemberName.getAsString()
+          << (Of ? Of->getNameInfo().getName().getAsString() : std::string());
+      return RetryExpr;
+    }
+
     if (RetryExpr.isUsable())
       Diag(OpLoc, diag::err_no_member_overloaded_arrow)
           << MemberName << DC << FixItHint::CreateReplacement(OpLoc, "->");
@@ -1737,7 +1755,7 @@ static ExprResult LookupMemberExpr(Sema &S, LookupResult &R,
   if (S.getLangOpts().GLSL && MemberName.isIdentifier())
     if (const auto *Record = BaseType->getAsRecordDecl()) {
       S.Diag(MemberLoc, diag::err_glsl_no_such_field)
-          << MemberName << Record->getDeclName();
+          << MemberName.getAsString() << Record->getName();
       return ExprError();
     }
 

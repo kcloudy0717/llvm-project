@@ -14798,17 +14798,17 @@ def err_metal_register
 
 // GLSL, in the words glslang has for them.
 def err_glsl_binary_operands : Error<
-    "'%0' : wrong operand types: no operation '%0' exists that takes a left-hand operand of type %1 and a right-hand operand of type %2 (or there is no acceptable conversion)">;
+        "'%0' : wrong operand types: no operation '%0' exists that takes a left-hand operand of type %1 and a right operand of type %2 (or there is no acceptable conversion)">;
 def err_glsl_unary_operand : Error<
     "'%0' : wrong operand type no operation '%0' exists that takes an operand of type %1 (or there is no acceptable conversion)">;
 def err_glsl_convert : Error<"'%0' : cannot convert from %1 to %2">;
-def err_glsl_condition : Error<"boolean expression expected">;
+def err_glsl_condition : Error<"'' : boolean expression expected">;
 def err_glsl_qualified_undeclared : Error<"%0 : identifier not previously declared">;
 def err_glsl_length_unsized : Error<
     "'length' : array must be declared with a size before using this method">;
 def err_glsl_length_type : Error<"'length' : does not operate on this type: %0">;
 def err_glsl_array_constructor_count : Error<
-    "'constructor' : array constructor needs one argument per array element: the array has %0 element%select{|s}1, and the constructor %2 argument%select{|s}3">;
+    "'constructor' : array constructor needs one argument per array element">;
 def err_glsl_array_constructor_unsized_empty : Error<
     "'constructor' : array constructor must have at least one argument">;
 def err_glsl_ctor_not_enough : Error<
@@ -14826,7 +14826,7 @@ def err_glsl_lvalue_required : Error<
 def err_glsl_lvalue_named : Error<
     "'%0' : l-value required \"%1\" (%2)">;
 def err_glsl_cannot_convert : Error<
-    "'%0' : cannot convert from '%1' to '%2'">;
+    "'%0' : cannot convert from %1 to %2">;
 def err_glsl_switch_condition : Error<
     "'case' : scalar integer expression required">;
 def err_glsl_case_constant : Error<"'case' : constant expression required">;
@@ -14850,7 +14850,7 @@ def err_glsl_index_integer : Error<"'[]' : scalar integer expression required">;
 def err_glsl_index_negative : Error<"'[' : index out of range '%0'">;
 def err_glsl_index_range : Error<
     "'[' : %select{array|vector|matrix}0 index out of range '%1'">;
-def err_glsl_array_size_required : Error<"array size required">;
+def err_glsl_array_size_required : Error<"'' : array size required">;
 def err_glsl_array_index_unsized : Error<
     "'[' : array must be redeclared with a size before being indexed with a variable">;
 def err_glsl_ctor_cant_convert : Error<"'constructor' : can't convert">;
@@ -14860,10 +14860,10 @@ def err_glsl_ctor_array_argument : Error<
     "'constructor' : constructing non-array constituent from array argument">;
 def err_glsl_extension_not_requested : Error<
     "'%0' : required extension not requested: %1">;
-def err_glsl_literal_too_big : Error<"numeric literal too big">;
+def err_glsl_literal_too_big : Error<"'' : numeric literal too big">;
 
 // The restrictions of GLSL for Vulkan, in the words of the reference compiler.
-def err_glsl_reserved_word : Error<"'%0' : Reserved word">;
+def err_glsl_reserved_word : Error<"'%0' : Reserved word.">;
 def err_glsl_pointer : Error<
     "'%select{&|*}0' : GLSL has no pointers or references">;
 def err_glsl_precision_type : Error<
@@ -14878,7 +14878,7 @@ def err_glsl_structure_member_function : Error<
 def err_glsl_structure_forward : Error<
     "a structure of GLSL is defined where it is declared">;
 def err_glsl_structure_nested_definition : Error<
-    "cannot nest a structure definition inside a structure or block">;
+    "'' : cannot nest a structure definition inside a structure or block">;
 def err_glsl_binding_needs_storage : Error<
     "'binding' : requires uniform or buffer or tile image storage qualifier">;
 def err_glsl_binding_needs_type : Error<
@@ -14888,12 +14888,13 @@ def err_glsl_subpass_needs_index : Error<
     "'subpass' : requires an input_attachment_index layout qualifier">;
 def err_glsl_location_overlap : Error<"'location' : overlapping use of location %0">;
 def err_glsl_stage_layout : Error<
-    "at least one shader must specify %select{an input layout primitive|an output "
-    "layout primitive|a layout(max_vertices = value)|an output layout(vertices=...)}0">;
+    "At least one shader must specify %select{an input layout primitive|an "
+    "output layout primitive|a layout(max_vertices = value)|an output "
+    "layout(vertices=...)}0">;
 def err_glsl_memory_qualifier : Error<
     "'%0' : argument cannot drop memory qualifier when passed to formal parameter">;
 def err_glsl_shared_initializer : Error<
-    "initializer can only be a null initializer ('{}')">;
+    "'%0' : initializer can only be a null initializer ('{}')">;
 def err_glsl_interpolant : Error<
     "'%0' : first argument must be an interpolant, or interpolant-array element">;
 def err_glsl_texel_offset_constant : Error<
@@ -14939,7 +14940,7 @@ def err_glsl_tesc_index : Error<
     "'[]' : tessellation-control per-vertex output l-value must be indexed "
     "with gl_InvocationID">;
 def err_glsl_index_out_of_range : Error<
-    "'[]' : array index out of range '%0'">;
+    "'[' : array index out of range '%0'">;
 def err_glsl_derivative_layout : Error<
     "'%0' : requires a derivative_group_quads* or derivative_group_linear* "
     "layout qualifier">;
@@ -15003,25 +15004,24 @@ def err_glsl_layout_not_in_stage : Error<
     "assigned value">;
 def err_glsl_local_size_at_least_one : Error<"'%0' : must be at least 1">;
 def err_glsl_array_size_constant : Error<
-    "array size must be a constant integer expression">;
-def err_glsl_array_size_positive : Error<"array size must be a positive integer">;
+    "'' : array size must be a constant integer expression">;
+def err_glsl_array_size_positive : Error<"'' : array size must be a positive integer">;
 def err_glsl_uniform_outside_block : Error<
     "'non-opaque uniforms outside a block' : not allowed when using GLSL for "
     "Vulkan">;
 def err_glsl_buffers_blocks_only : Error<
     "'buffer' : buffers can be declared only as blocks">;
-def err_glsl_inout_global : Error<"cannot use 'inout' at global scope">;
+def err_glsl_inout_global : Error<"'' : cannot use 'inout' at global scope">;
 def err_glsl_return_qualifiers : Error<
     "'%0' : no qualifiers allowed for function return">;
 def err_glsl_too_many_storage : Error<"'%0' : too many storage qualifiers">;
 def err_glsl_one_interpolation : Error<
-    "can only have one interpolation qualifier (flat, smooth, noperspective, "
-    "__explicitInterpAMD)">;
+    "'' : can only have one interpolation qualifier (flat, smooth, "
+    "noperspective, __explicitInterpAMD)">;
 def err_glsl_interpolation_frag_out : Error<
     "'flat/smooth/noperspective' : can't use interpolation qualifier on a "
     "fragment output">;
-def err_glsl_must_be_flat : Error<
-    "%0 : must be qualified as flat %select{in|out}1">;
+def err_glsl_must_be_flat : Error< "'%0' : must be qualified as flat %select{in|out}1">;
 def err_glsl_nonuniform_in_only : Error<
     "'nonuniformEXT' : for non-parameter, can only apply to 'in' or no "
     "storage qualifier">;
@@ -15029,7 +15029,7 @@ def err_glsl_nonuniform_on_member : Error<
     "'nonuniformEXT' : not allowed on block or structure members">;
 def err_glsl_memory_on_this_type : Error<"memory qualifiers cannot be used on this type">;
 def err_glsl_opaque_not_allowed : Error<
-    "%0 : sampler/image types can only be used in uniform variables or "
+        "%0 : sampler/image types can only be used in uniform variables or "
     "function parameters: %1">;
 def err_glsl_opaque_out_parameter : Error<
     "'%0' : samplers and atomic_uints cannot be output parameters">;
@@ -15047,6 +15047,36 @@ def err_glsl_default_argument : Error<
 def err_glsl_main_parameters : Error<
     "'main' : function cannot take any parameter(s)">;
 def err_glsl_main_returns : Error<"%0 : entry point cannot return a value">;
-def err_glsl_function_no_return : Error<"function does not return a value: %0">;
-def err_glsl_recursion : Error<"recursion detected: %0">;
+def err_glsl_function_no_return : Error<"'' : function does not return a value: %0">;
+def err_glsl_recursion : Error<"Recursion detected:">;
+def note_glsl_recursion : Note<"%0 calling %1">;
+def err_glsl_no_matching_function : Error<
+    "'%0' : no matching overloaded function found">;
+def err_glsl_ambiguous_call : Error<
+    "'%0' : ambiguous best function under implicit type conversion">;
+def err_glsl_redefinition : Error<"%0 : redefinition">;
+def err_glsl_redefinition_struct : Error<"%0 : redefinition struct">;
+def err_glsl_function_has_body : Error<"%0 : function already has a body">;
+def err_glsl_function_redeclares : Error<
+    "%0 : function name is redeclaration of existing name">;
+def err_glsl_block_instance_redefinition : Error<
+    "%0 : block instance name redefinition">;
+def err_glsl_undeclared_vertex_id : Error<
+    "'gl_VertexID' : undeclared identifier (Did you mean gl_VertexIndex?)">;
+def err_glsl_block_name_reused : Error<
+    "%0 : Cannot reuse block name within the same interface: %1">;
+def err_glsl_void_return : Error<"'return' : void function cannot return a value">;
+def err_glsl_return_convert : Error<
+    "'return' : cannot convert return value to function return type">;
+def err_glsl_method_arguments : Error<"'%0' : method does not accept any arguments">;
+def err_glsl_cannot_use_samplers : Error<
+    "'%0' : can't use with samplers or structs containing samplers">;
+def err_glsl_64bit_literal : Error<
+    "'64-bit literal' : not supported for this version or the enabled extensions">;
+def err_glsl_removed_420 : Error<
+    "'%0' : no longer supported in core profile; removed in version 420">;
+def err_glsl_atomic_uint : Error<
+    "'atomic counter types' : not allowed when using GLSL for Vulkan">;
+def err_glsl_redeclaration_type : Error<
+    "'redeclaration' : cannot change the type of %0">;
 } // end of sema component.

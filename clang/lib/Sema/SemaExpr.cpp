@@ -42,6 +42,7 @@
 #include "clang/Basic/TargetInfo.h"
 #include "clang/Lex/LiteralSupport.h"
 #include "clang/Lex/Preprocessor.h"
+#include "clang/Lex/GLSLExtensions.h"
 #include "clang/Sema/AnalysisBasedWarnings.h"
 #include "clang/Sema/DeclSpec.h"
 #include "clang/Sema/DelayedDiagnostic.h"
@@ -2737,6 +2738,24 @@ bool Sema::DiagnoseEmptyLookup(Scope *S, CXXScopeSpec &SS, LookupResult &R,
     DC = DC->getLookupParent();
   }
 
+  // GLSL has no guesses, as its reference compiler has none: a name that is
+  // not declared is undeclared, and one that is called is a function that
+  // nothing matches.
+  if (getLangOpts().GLSL && Name.isIdentifier()) {
+    std::optional<Token> Next =
+        Lexer::findNextToken(R.getNameLoc(), SourceMgr, LangOpts);
+        if (Next && Next->is(tok::l_paren)) {
+      Diag(R.getNameLoc(), diag::err_glsl_no_matching_function)
+          << Name.getAsString();
+        } else if (Name.getAsString() == "gl_VertexID") {
+      // The one hint the reference compiler allows itself.
+      Diag(R.getNameLoc(), diag::err_glsl_undeclared_vertex_id);
+    } else {
+      Diag(R.getNameLoc(), diag::err_glsl_undeclared) << Name.getAsString();
+    }
+    return true;
+  }
+
   // We didn't find anything, so try to correct for a typo.
   TypoCorrection Corrected;
   if (S && (Corrected =
@@ -4204,6 +4223,16 @@ ExprResult Sema::ActOnNumericConstant(const Token &Tok, Scope *UDLScope) {
       // Check from smallest to largest, picking the smallest type we can.
       unsigned Width = 0;
 
+      // A literal of 64 bits is of 4.60 and of the extensions that have the
+      // type; the reference compiler says where it is none of them.
+            if (getLangOpts().GLSL && Literal.isLongLong &&
+          !PP.isGLSLExtensionEnabled(GLSLExtension::ARB_gpu_shader_int64) &&
+          !PP.isGLSLExtensionEnabled(GLSLExtension::NV_gpu_shader5) &&
+          !PP.isGLSLExtensionEnabled(
+              GLSLExtension::EXT_shader_explicit_arithmetic_types_int64) &&
+          !PP.isGLSLExtensionEnabled(GLSLExtension::EXT_shader_explicit_arithmetic_types))
+        Diag(Tok.getLocation(), diag::err_glsl_64bit_literal);
+
       // GLSL has an int and a uint of 32 bits, and the int64_t of `L`: an
       // integer literal is one of the first two whatever its digits say, and
       // one of more than 32 bits is one too many.
@@ -5325,9 +5354,10 @@ ExprResult Sema::ActOnArraySubscriptExpr(Scope *S, Expr *base,
     }
   }
 
-  // If the base is a matrix type, try to create a new MatrixSubscriptExpr.
+    // If the base is a matrix type, try to create a new MatrixSubscriptExpr.
+  // In GLSL a matrix is indexed by its column, as an array is.
   // TODO: Add cooperative-matrix single-index subscripting support.
-  if (base->getType()->isMatrixType()) {
+  if (base->getType()->isMatrixType() && !getLangOpts().GLSL) {
     if (CheckAndReportCommaError(ArgExprs.front()))
       return ExprError();
 
@@ -5408,6 +5438,11 @@ ExprResult Sema::ActOnArraySubscriptExpr(Scope *S, Expr *base,
         << base->getType() << base->getSourceRange();
     return ExprError();
   }
+
+    // GLSL indexes an array, a vector or a matrix, and a structure has no
+  // operator for it.
+  if (getLangOpts().GLSL && GLSL().checkSubscriptBase(base, lbLoc, rbLoc))
+    return ExprError();
 
   if (getLangOpts().CPlusPlus && !base->getType()->isObjCObjectPointerType() &&
       ((base->getType()->isRecordType() ||
@@ -5605,8 +5640,10 @@ void Sema::CheckSubscriptAccessOfNoDeref(const ArraySubscriptExpr *E) {
 ExprResult
 Sema::CreateBuiltinArraySubscriptExpr(Expr *Base, SourceLocation LLoc,
                                       Expr *Idx, SourceLocation RLoc) {
-  // GLSL indexes an array, a vector or a matrix, and checks a constant index.
+    // GLSL indexes an array, a vector or a matrix, and checks a constant index.
   if (getLangOpts().GLSL) {
+    if (GLSL().checkSubscriptBase(Base, LLoc, RLoc))
+      return ExprError();
     ExprResult Index = GLSL().ActOnSubscript(Base, LLoc, Idx, RLoc);
     if (!Index.isUnset())
       return Index;
@@ -7646,8 +7683,14 @@ ExprResult Sema::BuildResolvedCallExpr(Expr *Fn, NamedDecl *NDecl,
 
   if (Proto) {
     if (ConvertArgumentsForCall(TheCall, Fn, FDecl, Proto, Args, RParenLoc,
-                                IsExecConfig))
+                                IsExecConfig)) {
+      // GLSL says of a call an argument of which converts to nothing what the
+      // reference compiler says, alone.
+      if (getLangOpts().GLSL && FDecl && !isa<CXXMethodDecl>(FDecl))
+        Diag(Fn->getBeginLoc(), diag::err_glsl_no_matching_function)
+            << FDecl->getName();
       return ExprError();
+    }
   } else {
     assert(isa<FunctionNoProtoType>(FuncT) && "Unknown FunctionType!");
 
@@ -18390,27 +18433,23 @@ bool Sema::DiagnoseAssignmentResult(AssignConvertType ConvTy,
   if (Complained)
     *Complained = false;
 
-  // GLSL says it in the words of the reference compiler, of types it has:
-  // what an error left is said as clang says it.
+  // GLSL says it in the words of the reference compiler, of the types as it
+  // names them. An argument is said of its function, where the call is
+  // (BuildResolvedCallExpr), and a return says nothing of the types.
   if (getLangOpts().GLSL && ConvTy == AssignConvertType::Incompatible &&
       !SrcType.isNull() && !DstType.isNull() && !SrcType->containsErrors() &&
       !DstType->containsErrors() && SrcExpr) {
-    const char *What = "=";
     switch (Action) {
-    case AssignmentAction::Assigning:
-      What = "assign";
+    case AssignmentAction::Passing:
       break;
     case AssignmentAction::Returning:
-      What = "return";
-      break;
-    case AssignmentAction::Passing:
-      What = "argument";
+      Diag(Loc, diag::err_glsl_return_convert);
       break;
     default:
-      break;
+      Diag(Loc, diag::err_glsl_convert)
+          << (Action == AssignmentAction::Assigning ? "assign" : "=")
+          << GLSL().typeString(SrcExpr) << GLSL().typeString(DstType);
     }
-    Diag(Loc, diag::err_glsl_cannot_convert)
-        << What << SrcType.getAsString() << DstType.getAsString();
     if (Complained)
       *Complained = true;
     return true;

@@ -36,7 +36,7 @@ bool Parser::isGLSLReservedWord(const Token &Tok) {
 }
 
 Parser::DeclGroupPtrTy Parser::SkipGLSLReservedDeclaration() {
-  Diag(Tok, diag::err_glsl_reserved_word) << Tok.getIdentifierInfo()->getName();
+  Actions.GLSL().diagnoseKeyword(Tok.getLocation(), Tok.getIdentifierInfo()->getName());
   SkipUntil(tok::semi, StopBeforeMatch);
   TryConsumeToken(tok::semi);
   return DeclGroupPtrTy();
@@ -226,7 +226,7 @@ Decl *Parser::ParseGLSLPrecisionStatement() {
   ParsedTemplateInfo TemplateInfo;
   ParseDeclarationSpecifiers(PrecisionType, TemplateInfo, AS_none,
                              DeclSpecContext::DSC_type_specifier);
-  Actions.GLSL().checkPrecisionType(PrecisionType, PrecisionLoc);
+  Actions.GLSL().checkPrecisionType(PrecisionType, PrecisionLoc, Attrs);
 
   ExpectAndConsumeSemi(diag::err_expected_semi_declaration);
   return Actions.GLSL().ActOnPrecisionStatement(getCurScope(), PrecisionLoc,

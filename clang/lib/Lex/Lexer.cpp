@@ -2953,7 +2953,8 @@ bool Lexer::SkipBlockComment(Token &Result, const char *CurPtr) {
   CurPtr += CharSize;
   if (C == 0 && CurPtr == BufferEnd+1) {
     if (!isLexingRawMode())
-      Diag(BufferPtr, diag::err_unterminated_block_comment);
+      Diag(BufferPtr, LangOpts.GLSL ? diag::err_pp_glsl_unterminated_comment
+                                        : diag::err_unterminated_block_comment);
     --CurPtr;
 
     // KeepWhitespaceMode should return this broken comment as a token.  Since
@@ -3099,7 +3100,8 @@ bool Lexer::SkipBlockComment(Token &Result, const char *CurPtr) {
       }
     } else if (C == 0 && CurPtr == BufferEnd+1) {
       if (!isLexingRawMode())
-        Diag(BufferPtr, diag::err_unterminated_block_comment);
+        Diag(BufferPtr, LangOpts.GLSL ? diag::err_pp_glsl_unterminated_comment
+                                        : diag::err_unterminated_block_comment);
       // Note: the user probably forgot a */.  We could continue immediately
       // after the /*, but this would involve lexing a lot of what really is the
       // comment, which surely would confuse the parser.
@@ -3256,7 +3258,8 @@ bool Lexer::LexEndOfFile(Token &Result, const char *CurPtr) {
   while (!ConditionalStack.empty()) {
     if (PP->getCodeCompletionFileLoc() != FileLoc)
       PP->Diag(ConditionalStack.back().IfLoc,
-               diag::err_pp_unterminated_conditional);
+               PP->getLangOpts().GLSL ? diag::err_pp_glsl_missing_endif
+                                      : diag::err_pp_unterminated_conditional);
     ConditionalStack.pop_back();
   }
 

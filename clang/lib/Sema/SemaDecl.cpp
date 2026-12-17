@@ -33,6 +33,7 @@
 #include "clang/Basic/HLSLRuntime.h"
 #include "clang/Basic/PartialDiagnostic.h"
 #include "clang/Basic/SourceManager.h"
+#include "clang/Basic/GLSLShaderStage.h"
 #include "clang/Basic/TargetInfo.h"
 #include "clang/Lex/HeaderSearch.h" // TODO: Sema shouldn't depend on Lex
 #include "clang/Lex/Lexer.h" // TODO: Extract static functions to fix layering.
@@ -739,11 +740,23 @@ void Sema::DiagnoseUnknownTypeName(IdentifierInfo *&II,
                                    CXXScopeSpec *SS,
                                    ParsedType &SuggestedType,
                                    bool IsTemplateName) {
-  // Don't report typename errors for editor placeholders.
+    // Don't report typename errors for editor placeholders.
   if (II->isEditorPlaceholder())
     return;
   // We don't have anything to suggest (yet).
   SuggestedType = nullptr;
+  // GLSL has no `varying` and no `attribute` from 4.20, as its reference
+  // compiler says, and guesses nothing.
+  if (getLangOpts().GLSL && !IsTemplateName &&
+      (II->isStr("varying") || II->isStr("attribute")) &&
+      getLangOpts().getGLSLVersion() >= LangOptions::GLSL_420) {
+    if (II->isStr("attribute") &&
+        getLangOpts().getGLSLStage() != LangOptions::GLSL_StageVertex)
+      Diag(IILoc, diag::err_glsl_not_in_stage)
+          << "attribute" << getGLSLShaderStageName(getLangOpts().getGLSLStage());
+    Diag(IILoc, diag::err_glsl_removed_420) << II->getName();
+    return;
+  }
 
   // There may have been a typo in the name of the type. Look up typo
   // results, in case we have something that we can suggest.
@@ -1015,9 +1028,9 @@ Corrected:
       break;
     }
 
-    // Perform typo correction to determine if there is another name that is
-    // close to this name.
-    if (!SecondTry && CCC) {
+        // Perform typo correction to determine if there is another name that is
+    // close to this name. GLSL guesses nothing, as its reference compiler does.
+    if (!SecondTry && CCC && !getLangOpts().GLSL) {
       SecondTry = true;
       if (TypoCorrection Corrected =
               CorrectTypo(Result.getLookupNameInfo(), Result.getLookupKind(), S,
@@ -3816,8 +3829,11 @@ bool Sema::MergeFunctionDecl(FunctionDecl *New, NamedDecl *&OldD, Scope *S,
         OldD = Old = cast<FunctionDecl>(Shadow->getTargetDecl());
       }
     } else {
-      Diag(New->getLocation(), diag::err_redefinition_different_kind)
-        << New->getDeclName();
+      // GLSL: in the words of the reference compiler.
+      Diag(New->getLocation(), getLangOpts().GLSL
+                                  ? diag::err_glsl_function_redeclares
+                                  : diag::err_redefinition_different_kind)
+          << New->getDeclName();
       notePreviousDefinition(OldD, New->getLocation());
       return true;
     }
@@ -4629,6 +4645,31 @@ void Sema::mergeObjCMethodDecls(ObjCMethodDecl *newMethod,
 static void diagnoseVarDeclTypeMismatch(Sema &S, VarDecl *New, VarDecl* Old) {
   assert(!S.Context.hasSameType(New->getType(), Old->getType()));
 
+    // GLSL: in the words of the reference compiler, of a built-in declared
+  // again with another type, of the instance of a block and of any other
+  // variable.
+  if (S.getLangOpts().GLSL) {
+    if (Old->getLocation().isValid() &&
+        S.SourceMgr.isInSystemHeader(Old->getLocation()) &&
+        !S.SourceMgr.isInSystemHeader(New->getLocation())) {
+      S.Diag(New->getLocation(), diag::err_glsl_redeclaration_type)
+          << Old->getName();
+      New->setInvalidDecl();
+      return;
+    }
+    const auto is_block = [](const VarDecl *V) {
+      const auto *R = V->getType()->getAsRecordDecl();
+      return R && R->hasAttr<GLSLStorageAttr>();
+    };
+    S.Diag(New->getLocation(),
+           is_block(New) && is_block(Old)
+               ? diag::err_glsl_block_instance_redefinition
+               : diag::err_glsl_redefinition)
+        << New->getDeclName();
+    New->setInvalidDecl();
+    return;
+  }
+
   S.Diag(New->getLocation(), New->isThisDeclarationADefinition()
          ? diag::err_redefinition_different_type
          : diag::err_redeclaration_different_type)
@@ -4790,7 +4831,10 @@ void Sema::MergeVarDecl(VarDecl *New, LookupResult &Previous) {
     }
   }
   if (!Old) {
-    Diag(New->getLocation(), diag::err_redefinition_different_kind)
+    // GLSL: in the words of the reference compiler.
+    Diag(New->getLocation(), getLangOpts().GLSL
+                                ? diag::err_glsl_redefinition
+                                : diag::err_redefinition_different_kind)
         << New->getDeclName();
     notePreviousDefinition(Previous.getRepresentativeDecl(),
                            New->getLocation());
@@ -4947,7 +4991,10 @@ void Sema::MergeVarDecl(VarDecl *New, LookupResult &Previous) {
       // Don't complain about out-of-line definitions of static members.
       !(Old->getLexicalDeclContext()->isRecord() &&
         !New->getLexicalDeclContext()->isRecord())) {
-    Diag(New->getLocation(), diag::err_redefinition) << New->getDeclName();
+    // GLSL: in the words of the reference compiler.
+    Diag(New->getLocation(), getLangOpts().GLSL ? diag::err_glsl_redefinition
+                                                : diag::err_redefinition)
+        << New->getDeclName();
     Diag(OldLocation, PrevDiag);
     return New->setInvalidDecl();
   }
@@ -5105,9 +5152,16 @@ bool Sema::checkVarDeclRedefinition(VarDecl *Old, VarDecl *New) {
   // A built-in variable of GLSL, which the header declares, is declared
   // again by a shader to qualify it (`layout(depth_any) out float
   // gl_FragDepth;`): the declaration of the shader is the definition.
-  if (getLangOpts().GLSL && Old->getLocation().isValid() &&
+    if (getLangOpts().GLSL && Old->getLocation().isValid() &&
       SourceMgr.isInSystemHeader(Old->getLocation()) &&
       !SourceMgr.isInSystemHeader(New->getLocation())) {
+    // Unless it says another type, as the reference compiler refuses.
+    if (!Context.hasSameUnqualifiedType(Old->getType(), New->getType())) {
+      Diag(New->getLocation(), diag::err_glsl_redeclaration_type)
+          << Old->getName();
+      New->setInvalidDecl();
+      return true;
+    }
     Old->demoteThisDefinitionToDeclaration();
     return false;
   }
@@ -5129,7 +5183,10 @@ bool Sema::checkVarDeclRedefinition(VarDecl *Old, VarDecl *New) {
     makeMergedDefinitionVisible(Old);
     return false;
   } else {
-    Diag(New->getLocation(), diag::err_redefinition) << New;
+    // GLSL: in the words of the reference compiler.
+    Diag(New->getLocation(), getLangOpts().GLSL ? diag::err_glsl_redefinition
+                                                : diag::err_redefinition)
+        << New;
     notePreviousDefinition(Old, New->getLocation());
     New->setInvalidDecl();
     return true;
@@ -14293,7 +14350,7 @@ void Sema::AddInitializerToDecl(Decl *RealDecl, Expr *Init, bool DirectInit) {
           Storage && Storage->isShared())
         if (const auto *List = dyn_cast<InitListExpr>(Init->IgnoreParenCasts());
             !List || List->getNumInits())
-          Diag(Init->getBeginLoc(), diag::err_glsl_shared_initializer);
+          Diag(Init->getBeginLoc(), diag::err_glsl_shared_initializer) << "shared";
   // ...and a braced list initializes as GLSL has it: a matrix by its
   // columns, which clang reads as one list.
   if (getLangOpts().GLSL && Init)
@@ -16661,7 +16718,11 @@ Sema::CheckForFunctionRedefinition(FunctionDecl *FD,
     Diag(FD->getLocation(), diag::err_redefinition_extern_inline)
         << FD << getLangOpts().CPlusPlus;
   else
-    Diag(FD->getLocation(), diag::err_redefinition) << FD;
+    // GLSL: in the words of the reference compiler.
+    Diag(FD->getLocation(), getLangOpts().GLSL
+                                 ? diag::err_glsl_function_has_body
+                                 : diag::err_redefinition)
+        << FD;
 
   Diag(Definition->getLocation(), diag::note_previous_definition);
   FD->setInvalidDecl();
@@ -19123,6 +19184,16 @@ Sema::ActOnTag(Scope *S, unsigned TagSpec, TagUseKind TUK, SourceLocation KWLoc,
                 // check in C11 6.2.7/1 (or 6.1.2.6/1 in C89).
                 NamedDecl *Hidden = nullptr;
                 bool HiddenDefVisible = false;
+                                // The name of a block of GLSL is its interface's alone: a
+                // block of the same storage declared again under it is refused,
+                // as the reference compiler refuses it.
+                if (getLangOpts().GLSL && SemaGLSL::hasQualifier(Attrs) &&
+                    !SourceMgr.isInSystemHeader(Def->getLocation()))
+                  if (const auto *Block = dyn_cast<RecordDecl>(Def);
+                      Block &&
+                      SemaGLSL::isBlockOfStorage(*Block, SemaGLSL::storageWrittenAs(Attrs)))
+                    Diag(NameLoc, diag::err_glsl_block_name_reused)
+                        << Name << SemaGLSL::storageWrittenAs(Attrs);
                 // An interface block of GLSL is defined again by a shader
                 // (`out gl_PerVertex { vec4 gl_Position; };`), and one block is
                 // the `in` of a stage and its `out`: the first definition
@@ -19164,7 +19235,11 @@ Sema::ActOnTag(Scope *S, unsigned TagSpec, TagUseKind TUK, SourceLocation KWLoc,
                     Diag(NameLoc, diag::warn_redefinition_in_param_list)
                         << Name;
                   else
-                    Diag(NameLoc, diag::err_redefinition) << Name;
+                    // GLSL: in the words of the reference compiler.
+                    Diag(NameLoc, getLangOpts().GLSL
+                                      ? diag::err_glsl_redefinition_struct
+                                      : diag::err_redefinition)
+                        << Name;
                   notePreviousDefinition(Def,
                                          NameLoc.isValid() ? NameLoc : KWLoc);
                   // If this is a redefinition, recover by making this

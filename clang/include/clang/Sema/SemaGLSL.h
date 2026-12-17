@@ -19,8 +19,12 @@
 #include "clang/Sema/Ownership.h"
 #include "clang/Sema/SemaBase.h"
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/SmallVector.h"
+#include "llvm/ADT/StringRef.h"
 #include <initializer_list>
 #include <optional>
+#include <string>
 
 namespace clang {
 class DeclSpec;
@@ -143,6 +147,26 @@ public:
   ExprResult ActOnSubscript(Expr *Base, SourceLocation LLoc, Expr *Index,
                             SourceLocation RLoc);
 
+  /// Whether \p Base is nothing indexing applies to, which is said then, in
+  /// the words of the reference compiler: before the stock rule reads a
+  /// subscript operator into it.
+  bool checkSubscriptBase(Expr *Base, SourceLocation LLoc, SourceLocation RLoc);
+
+  /// The keyword of C++ that GLSL has not, at \p Loc: one its reference
+  /// compiler reserves, `class`, or one it reads as a name, `delete`.
+  void diagnoseKeyword(SourceLocation Loc, StringRef Word);
+
+    /// Whether the reference compiler reserves the word \p Word.
+  static bool isReservedWord(StringRef Word);
+
+  /// The storage written among \p Qualifiers: `uniform`, `buffer`, `shared`, `in` or
+  /// `out`; empty where none is.
+  static StringRef storageWrittenAs(const ParsedAttributesView &Qualifiers);
+
+  /// Whether the block \p Block is declared with the storage \p Storage, as the
+  /// qualifiers of it are written.
+  static bool isBlockOfStorage(const clang::RecordDecl &Block, StringRef Storage);
+
   /// Whether \p D is of an extension the shader did not ask for with
   /// #extension, which is said at \p Loc then.
   bool checkExtension(Sema &S, NamedDecl *D, SourceLocation Loc);
@@ -161,8 +185,10 @@ public:
   void checkLayout(const Decl *D);
 
   /// The type of `precision highp T;` at \p Loc: float, int, uint or an
-  /// opaque type, or said that it is none of them.
-  void checkPrecisionType(DeclSpec &DS, SourceLocation Loc);
+  /// opaque type, or said that it is none of them. What the statement says is
+  /// kept, as the precision the type has by default.
+  void checkPrecisionType(DeclSpec &DS, SourceLocation Loc,
+                          const ParsedAttributesView &Precision);
 
   /// The function \p FD at its declaration: `main` takes nothing and returns
   /// nothing, and its return type carries no qualifier.
@@ -205,6 +231,22 @@ public:
   /// `subroutine(...)`: the attribute is made here, from the list the parser
   /// gathered.
   void handleListQualifier(Decl *D, const ParsedAttr &Qualifier);
+
+  /// What the reference compiler calls the type of \p E where it says what is
+  /// wrong with it: the layout and the flags of what it reads, its storage,
+  /// its precision, its dimensions and its base type, as its
+  /// TType::getCompleteString spells them: `layout( binding=0) uniform highp
+  /// sampler2D`, ` temp highp 4-component vector of float`. Between quotes,
+  /// unless \p Quoted is false where the message has them itself.
+  std::string typeString(const Expr *E, bool Quoted = true);
+
+  /// The same of \p D, a variable, a parameter or a member, by its type.
+  std::string typeString(const ValueDecl *D, bool Quoted = true);
+
+  /// The same of a value of the type \p T, which the reference compiler
+  /// gives the storage \p Storage: a temporary by default.
+  std::string typeString(QualType T, bool Quoted = true,
+                         StringRef Storage = "temp");
 
   /// Whether \p Attribute is a type qualifier of GLSL, and whether one is
   /// among \p Attributes.
@@ -269,11 +311,38 @@ private:
                                     SourceLocation LParenLoc,
                                     SourceLocation RParenLoc);
 
-  // A value of the type \p TInfo names from \p Value, which is one: the cast
-  // a functional cast is. A list of components alone would be taken for an
-  // initializer list wherever the stock rules see one.
+  /// A value of the type \p TInfo names from \p Value, which is one: the cast
+  /// a functional cast is. A list of components alone would be taken for an
+  /// initializer list wherever the stock rules see one.
   ExprResult castTo(TypeSourceInfo *TInfo, Expr *Value,
                     SourceLocation LParenLoc, SourceLocation RParenLoc);
+
+private:
+  // What the reference compiler writes before a type: the layout and the
+  // flags of what is read, its storage, its precision, and the word of a
+  // built-in variable.
+  struct TypeWords {
+    std::string Layout;
+    SmallVector<StringRef, 4> Flags;
+    StringRef Storage;
+    StringRef Precision;
+    StringRef BuiltIn;
+  };
+
+  // The type of \p E and the words the reference compiler gives it; false
+  // for no expression.
+  bool describe(const Expr *E, QualType &T, TypeWords &W) const;
+  // The words of a value declared as \p D: a variable, a parameter or a member.
+  void describe(const ValueDecl *D, TypeWords &W) const;
+  // What the reference compiler calls the type \p T with the words \p W: a
+  // structure and a block name their members, and a member is named \p Name.
+  std::string completeString(QualType T, const TypeWords &W, StringRef Name) const;
+  // The precision of the type \p T declared as \p D: the qualifier written,
+  // else what a precision statement gave its scalar, else highp for float, int
+  // and uint.
+  StringRef precisionOf(const Decl *D, QualType T) const;
+  // What a `precision highp T;` statement said, by the scalar of \p T.
+  llvm::DenseMap<QualType, StringRef> DefaultPrecision;
 };
 
 } // namespace clang

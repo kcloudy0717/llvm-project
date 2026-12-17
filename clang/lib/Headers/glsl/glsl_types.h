@@ -428,3 +428,7 @@ struct i64imageCubeArray {} __attribute__((annotate("glsl-extension:GL_EXT_shade
 struct u64imageBuffer {} __attribute__((annotate("glsl-extension:GL_EXT_shader_image_int64")));
 struct u64imageCubeArray {} __attribute__((annotate("glsl-extension:GL_EXT_shader_image_int64")));
 #endif
+
+// The atomic counter of OpenGL: Vulkan has none, and where one is declared the
+// compiler says so, as its reference compiler does.
+struct atomic_uint { atomic_uint(); };

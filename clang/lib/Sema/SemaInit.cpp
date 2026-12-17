@@ -8073,7 +8073,7 @@ ExprResult InitializationSequence::Perform(Sema &S,
                                         ZeroInitializationFixit);
     } else if (S.getLangOpts().GLSL) {
       // In GLSL a const is initialized, as the reference compiler says.
-      S.Diag(VD->getLocation(), diag::err_glsl_const_init) << VD->getDeclName();
+      S.Diag(VD->getLocation(), diag::err_glsl_const_init) << VD->getName();
     } else {
       unsigned DiagID = diag::err_default_init_const;
       if (S.getLangOpts().MSVCCompat && D && D->hasAttr<SelectAnyAttr>())
@@ -9421,6 +9421,25 @@ bool InitializationSequence::Diagnose(Sema &S,
           << OnlyArg << DestType;
       break;
     }
+    // GLSL says it in the words of the reference compiler: of what is
+    // initialized and of what initializes it, as it names their types; an
+    // argument is said of its function, where the call is, and a return says
+    // nothing of the types.
+    if (S.getLangOpts().GLSL && !FromType->containsErrors() &&
+        !DestType->containsErrors()) {
+      if (const auto *V = dyn_cast_or_null<VarDecl>(Entity.getDecl());
+          V && Entity.getKind() == InitializedEntity::EK_Variable) {
+        S.Diag(V->getLocation(), diag::err_glsl_convert)
+            << "=" << S.GLSL().typeString(OnlyArg) << S.GLSL().typeString(V);
+        break;
+      }
+      if (Entity.getKind() == InitializedEntity::EK_Result) {
+        S.Diag(OnlyArg->getBeginLoc(), diag::err_glsl_return_convert);
+        break;
+      }
+      if (Entity.getKind() == InitializedEntity::EK_Parameter)
+        break;
+    }
     PartialDiagnostic PDiag = S.PDiag(diag::err_init_conversion_failed)
       << (int)Entity.getKind()
       << DestType
@@ -9620,7 +9639,7 @@ bool InitializationSequence::Diagnose(Sema &S,
                isa_and_nonnull<VarDecl>(Entity.getDecl())) {
       // In GLSL a const is initialized, as the reference compiler says.
       S.Diag(Entity.getDecl()->getLocation(), diag::err_glsl_const_init)
-          << cast<VarDecl>(Entity.getDecl())->getDeclName();
+          << cast<VarDecl>(Entity.getDecl())->getName();
     } else {
       S.Diag(Kind.getLocation(), diag::err_default_init_const)
           << DestType << DestType->isRecordType();

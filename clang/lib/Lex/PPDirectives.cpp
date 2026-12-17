@@ -849,7 +849,9 @@ void Preprocessor::SkipExcludedConditionalBlock(SourceLocation HashTokenLoc,
 
         // If this is a #elif with a #else before it, report the error.
         if (CondInfo.FoundElse)
-          Diag(Tok, diag::pp_err_elif_after_else) << PED_Elif;
+          Diag(Tok, getLangOpts().GLSL ? diag::err_pp_glsl_elif_after_else
+                                       : diag::pp_err_elif_after_else)
+              << PED_Elif;
 
         // If this is in a skipping block or if we're already handled this #if
         // block, don't bother parsing the condition.
@@ -900,7 +902,8 @@ void Preprocessor::SkipExcludedConditionalBlock(SourceLocation HashTokenLoc,
 
         // If this is a #elif with a #else before it, report the error.
         if (CondInfo.FoundElse)
-          Diag(Tok, diag::pp_err_elif_after_else)
+          Diag(Tok, getLangOpts().GLSL ? diag::err_pp_glsl_elif_after_else
+                                       : diag::pp_err_elif_after_else)
               << (IsElifDef ? PED_Elifdef : PED_Elifndef);
 
         // If this is in a skipping block or if we're already handled this #if
@@ -1710,20 +1713,41 @@ void Preprocessor::HandleVersionDirective(SourceLocation Loc) {
   if (ProfileTok.isNot(tok::eod)) {
     if (ProfileTok.is(tok::identifier)) {
       StringRef Profile = getSpelling(ProfileTok);
-      if (Profile == "es") {
+            if (Profile == "es") {
         ES = true;
-        if (Value != 310 && Value != 320)
-          Diag(ProfileTok, diag::err_pp_glsl_version_es_unsupported);
       } else if (Profile != "core") {
         Diag(ProfileTok, Profile == "compatibility"
                              ? diag::err_pp_glsl_version_compatibility
                              : diag::err_pp_glsl_version_bad_profile);
       }
-      if (Value < 150)
+            if (Value < 150)
         Diag(ProfileTok, diag::err_pp_glsl_version_profile_before_150);
     }
-    CheckEndOfDirective("version");
+    Token After;
+    LexUnexpandedToken(After);
+    if (After.isNot(tok::eod)) {
+      // In the words of the reference compiler: nothing follows the profile.
+      Diag(After, diag::err_pp_glsl_version_trailing);
+      DiscardUntilEndOfDirective();
+    }
   }
+
+  // What the reference compiler says of the version for Vulkan: the profile
+  // a number takes, and the numbers it has.
+  const bool ESNumber = Value == 300 || Value == 310 || Value == 320;
+  const bool DesktopNumber = llvm::is_contained(
+      std::initializer_list<unsigned>{140, 150, 330, 400, 410, 420, 430, 440, 450, 460},
+      Value);
+  if (ES && !ESNumber)
+    Diag(Loc, diag::err_pp_glsl_version_es_unsupported);
+  if (!ES && ESNumber)
+    Diag(Loc, diag::err_pp_glsl_version_es_required);
+  if (Value < 110 || Value == 300)
+    Diag(Loc, diag::err_pp_glsl_version_es_low);
+  else if (Value < 140)
+    Diag(Loc, diag::err_pp_glsl_version_desktop_low);
+  else if (!DesktopNumber && !ESNumber)
+    Diag(Loc, diag::err_pp_glsl_version_unsupported);
 
   // A compute shader is of 4.20, or of 3.10 on the ES profile.
   if (LangOpts.getGLSLStage() == LangOptions::GLSL_StageCompute &&
@@ -1743,9 +1767,11 @@ void Preprocessor::HandleVersionDirective(SourceLocation Loc) {
   if (!First)
     Diag(Loc, diag::err_pp_glsl_version_not_first);
 
-  // The version of the file is the standard it is compiled as.
-  if (Value != static_cast<unsigned>(LangOpts.getGLSLVersion()) ||
-      ES != LangOpts.GLSLES) {
+    // The version of the file is the standard it is compiled as: one the
+  // reference compiler has is said where it is not the one given.
+  if ((DesktopNumber || ESNumber) &&
+      (Value != static_cast<unsigned>(LangOpts.getGLSLVersion()) ||
+       ES != LangOpts.GLSLES)) {
     Diag(Loc, diag::err_pp_glsl_version_mismatch)
         << (Twine(Value) + (ES ? " es" : "")).str()
         << LangStandard::getLangStandardForKind(
@@ -1994,9 +2020,13 @@ void Preprocessor::HandleUserDiagnosticDirective(Token &Tok,
   StringRef Msg = Message.str().ltrim(' ');
 
   if (isWarning)
-    Diag(Tok, diag::pp_hash_warning) << Msg;
+        Diag(Tok, getLangOpts().GLSL ? diag::warn_pp_glsl_warning
+                                  : diag::pp_hash_warning)
+        << Msg;
   else
-    Diag(Tok, diag::err_pp_hash_error) << Msg;
+        Diag(Tok, getLangOpts().GLSL ? diag::err_pp_glsl_error
+                                  : diag::err_pp_hash_error)
+        << Msg;
 }
 
 /// HandleIdentSCCSDirective - Handle a #ident/#sccs directive.
@@ -3881,7 +3911,9 @@ void Preprocessor::HandleElifFamilyDirective(Token &ElifToken,
 
   // If this is a #elif with a #else before it, report the error.
   if (CI.FoundElse)
-    Diag(ElifToken, diag::pp_err_elif_after_else) << DirKind;
+    Diag(ElifToken, getLangOpts().GLSL ? diag::err_pp_glsl_elif_after_else
+                                       : diag::pp_err_elif_after_else)
+        << DirKind;
 
   if (Callbacks) {
     switch (Kind) {

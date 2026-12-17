@@ -3497,8 +3497,8 @@ void Parser::ParseDeclarationSpecifiers(
     // GLSL reserves the keywords of C and C++ that it has not. One written
     // as a declaration specifier is said, and read as if nothing was there.
     if (getLangOpts().GLSL && isGLSLReservedWord(Tok)) {
-      Diag(Tok, diag::err_glsl_reserved_word)
-          << Tok.getIdentifierInfo()->getName();
+      Actions.GLSL().diagnoseKeyword(Tok.getLocation(),
+          Tok.getIdentifierInfo()->getName());
       switch (Tok.getKind()) {
       // A storage of C++: read as if nothing was written.
       case tok::kw_typedef:
@@ -6967,8 +6967,8 @@ void Parser::ParseDirectDeclarator(Declarator &D) {
   // GLSL reserves the keywords of C and C++ that it has not: one written
   // where a name is, is said and read as the name, so that one error is all.
   if (isGLSLReservedWord(Tok)) {
-    Diag(Tok, diag::err_glsl_reserved_word)
-        << Tok.getIdentifierInfo()->getName();
+    Actions.GLSL().diagnoseKeyword(Tok.getLocation(),
+        Tok.getIdentifierInfo()->getName());
     Tok.setKind(tok::identifier);
   }
 

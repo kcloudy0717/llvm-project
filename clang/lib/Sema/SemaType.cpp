@@ -29,6 +29,7 @@
 #include "clang/Basic/SourceLocation.h"
 #include "clang/Basic/Specifiers.h"
 #include "clang/Basic/TargetInfo.h"
+#include "clang/Lex/GLSLExtensions.h"
 #include "clang/Lex/Preprocessor.h"
 #include "clang/Sema/DeclSpec.h"
 #include "clang/Sema/DelayedDiagnostic.h"
@@ -1194,6 +1195,19 @@ static QualType ConvertDeclSpecToType(TypeProcessingState &state) {
       else if (!S.getOpenCLOptions().isAvailableOption("cl_khr_fp64", S.getLangOpts()))
         S.Diag(DS.getTypeSpecTypeLoc(), diag::ext_opencl_double_without_pragma);
     }
+    // The double of GLSL is of 4.00, or of GL_ARB_gpu_shader_fp64: before it
+    // is a reserved word.
+    if (S.getLangOpts().GLSL &&
+        DS.getTypeSpecWidth() != TypeSpecifierWidth::Long &&
+        S.getLangOpts().getGLSLVersion() < LangOptions::GLSL_400 &&
+        !S.getPreprocessor().isGLSLExtensionEnabled(
+            GLSLExtension::ARB_gpu_shader_fp64) &&
+        !S.getSourceManager().isInSystemHeader(DS.getTypeSpecTypeLoc())) {
+      S.Diag(DS.getTypeSpecTypeLoc(), diag::err_glsl_reserved_word) << "double";
+      S.Diag(DS.getTypeSpecTypeLoc(), diag::err_glsl_version_feature)
+          << "double";
+      declarator.setInvalidType(true);
+    }
     break;
   case DeclSpec::TST_float128:
     if (!S.Context.getTargetInfo().hasFloat128Type() &&
@@ -2254,6 +2268,23 @@ QualType Sema::BuildArrayType(QualType T, ArraySizeModifier ASM,
       return QualType();
 
     ArraySize = Result.get();
+  }
+
+  // GLSL: the size is a constant integer, and a positive one.
+  if (getLangOpts().GLSL && ArraySize && !ArraySize->isTypeDependent()) {
+    std::optional<llvm::APSInt> Size =
+        ArraySize->getIntegerConstantExpr(Context);
+    if (!Size || !ArraySize->getType()->isIntegralOrUnscopedEnumerationType() ||
+        ArraySize->getType()->isBooleanType()) {
+      Diag(ArraySize->getBeginLoc(), diag::err_glsl_array_size_constant)
+          << ArraySize->getSourceRange();
+      return QualType();
+    }
+    if (*Size <= 0) {
+      Diag(ArraySize->getBeginLoc(), diag::err_glsl_array_size_positive)
+          << ArraySize->getSourceRange();
+      return QualType();
+    }
   }
 
   // C99 6.7.5.2p1: The size expression shall have integer type.

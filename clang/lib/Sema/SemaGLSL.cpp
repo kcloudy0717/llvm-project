@@ -19,6 +19,7 @@
 #include "clang/AST/Stmt.h"
 #include "clang/AST/Type.h"
 #include "clang/Basic/DiagnosticSema.h"
+#include "clang/Basic/GLSLShaderStage.h"
 #include "clang/Basic/SourceManager.h"
 #include "clang/Lex/GLSLExtensions.h"
 #include "clang/Lex/Preprocessor.h"
@@ -29,6 +30,7 @@
 #include "clang/Sema/Sema.h"
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
 
@@ -413,9 +415,15 @@ void cannotConvert(SemaGLSL &GLSL, SourceLocation Loc, QualType Constructed,
   GLSL.Diag(Loc, diag::err_glsl_ctor_cannot_construct) << Constructed;
 }
 
-// Whether the layout written on \p D has the identifier \p Name, plain or
-// with a value: `layout(buffer_reference)`.
-bool hasLayoutIdentifier(const Decl *D, StringRef Name) {
+// A qualifier of `layout(...)`: its name and where it is written, as `name`
+// or as `name = value`.
+struct LayoutIdentifier {
+  const IdentifierInfo *Name;
+  SourceLocation Loc;
+  Expr *Value = nullptr; // of `name = value`
+};
+
+void layoutIdentifiers(const Decl *D, SmallVectorImpl<LayoutIdentifier> &Out) {
   for (const auto *Layout : D->specific_attrs<GLSLLayoutAttr>())
     for (Expr *Qualifier : llvm::make_range(Layout->qualifiers_begin(),
                                             Layout->qualifiers_end())) {
@@ -423,11 +431,417 @@ bool hasLayoutIdentifier(const Decl *D, StringRef Name) {
       if (!Identifier)
         if (const auto *Assignment = dyn_cast<BinaryOperator>(Qualifier))
           Identifier = dyn_cast<UnresolvedLookupExpr>(Assignment->getLHS());
-      if (Identifier && Identifier->getName().isIdentifier() &&
-          Identifier->getName().getAsIdentifierInfo()->isStr(Name))
-        return true;
+      if (Identifier && Identifier->getName().isIdentifier())
+        Out.push_back({Identifier->getName().getAsIdentifierInfo(),
+                       Identifier->getNameLoc(),
+                       dyn_cast<BinaryOperator>(Qualifier)
+                           ? dyn_cast<BinaryOperator>(Qualifier)->getRHS()
+                           : nullptr});
     }
+}
+
+// Where the identifier \p Name of a layout is written.
+SourceLocation FormatLoc(ArrayRef<LayoutIdentifier> Layout, StringRef Name) {
+  for (const LayoutIdentifier &I : Layout)
+    if (I.Name->getName() == Name)
+      return I.Loc;
+  return SourceLocation();
+}
+
+// Whether the layout written on \p D has the identifier \p Name, plain or
+// with a value: `layout(buffer_reference)`.
+bool hasLayoutIdentifier(const Decl *D, StringRef Name) {
+  SmallVector<LayoutIdentifier, 4> Identifiers;
+  layoutIdentifiers(D, Identifiers);
+  return llvm::any_of(Identifiers, [&](const LayoutIdentifier &I) {
+    return I.Name->isStr(Name);
+  });
+}
+
+// The attributes of one kind \p AttrTy on \p D, in a vector. The iterator of
+// clang advances as it is compared, so the range is walked as a range-for
+// walks it, once.
+template <typename AttrTy>
+SmallVector<const AttrTy *, 2> attrsOf(const Decl *D) {
+  SmallVector<const AttrTy *, 2> Out;
+  for (const auto *A : D->specific_attrs<AttrTy>())
+    Out.push_back(A);
+  return Out;
+}
+
+// The identifiers of layout(...): of the core, of Vulkan and of its common
+// extensions. One that takes an assigned value is marked.
+constexpr StringRef LAYOUT_IDENTIFIERS[][2] = {
+    {"shared", ""},
+    {"std140", ""},
+    {"std430", ""},
+    {"packed", ""},
+    {"scalar", ""},
+    {"row_major", ""},
+    {"column_major", ""},
+    {"push_constant", ""},
+    {"buffer_reference", ""},
+    {"offset", "v"},
+    {"align", "v"},
+    {"binding", "v"},
+    {"set", "v"},
+    {"location", "v"},
+    {"component", "v"},
+    {"index", "v"},
+    {"points", ""},
+    {"lines", ""},
+    {"line_strip", ""},
+    {"lines_adjacency", ""},
+    {"triangles", ""},
+    {"triangle_strip", ""},
+    {"triangles_adjacency", ""},
+    {"quads", ""},
+    {"isolines", ""},
+    {"equal_spacing", ""},
+    {"fractional_even_spacing", ""},
+    {"fractional_odd_spacing", ""},
+    {"cw", ""},
+    {"ccw", ""},
+    {"vertices", "v"},
+    {"invocations", "v"},
+    {"max_vertices", "v"},
+    {"max_primitives", "v"},
+    {"primitives", "v"},
+    {"stream", "v"},
+    {"xfb_buffer", "v"},
+    {"xfb_offset", "v"},
+    {"xfb_size", "v"},
+    {"xfb_stride", "v"},
+    {"early_fragment_tests", ""},
+    {"post_depth_coverage", ""},
+    {"depth_any", ""},
+    {"depth_greater", ""},
+    {"depth_less", ""},
+    {"depth_unchanged", ""},
+    {"origin_upper_left", ""},
+    {"pixel_center_integer", ""},
+    {"constant_id", "v"},
+    {"local_size_x", "v"},
+    {"local_size_y", "v"},
+    {"local_size_z", "v"},
+    {"local_size", "v"},
+    {"input_attachment_index", "v"},
+    {"override_coverage", ""},
+    {"derivative_group_quads", ""},
+    {"derivative_group_linear", ""},
+    {"output_points", ""},
+    {"output_line_strip", ""},
+    {"output_triangle_strip", ""},
+    {"output_vertices", "v"},
+    {"blend_support_multiply", ""},
+    {"blend_support_screen", ""},
+    {"blend_support_overlay", ""},
+    {"blend_support_darken", ""},
+    {"blend_support_lighten", ""},
+    {"blend_support_colordodge", ""},
+    {"blend_support_colorburn", ""},
+    {"blend_support_hardlight", ""},
+    {"blend_support_softlight", ""},
+    {"blend_support_difference", ""},
+    {"blend_support_exclusion", ""},
+    {"blend_support_hsl_hue", ""},
+    {"blend_support_hsl_saturation", ""},
+    {"blend_support_hsl_color", ""},
+    {"blend_support_hsl_luminosity", ""},
+    {"blend_support_all_equations", ""},
+};
+// What a layout identifier is of: the least #version of a desktop shader
+// that has it, and the extension that has it before, as the reference
+// compiler admits them for Vulkan.
+struct LayoutVersion {
+  StringRef Name;
+  unsigned Version;
+  std::optional<GLSLExtension> Extension;
+};
+constexpr LayoutVersion LAYOUT_VERSIONS[] = {
+    {"index", LangOptions::GLSL_330, std::nullopt},
+    {"origin_upper_left", LangOptions::GLSL_330, std::nullopt},
+    {"pixel_center_integer", LangOptions::GLSL_330, std::nullopt},
+    {"push_constant", LangOptions::GLSL_330, std::nullopt},
+    {"binding", LangOptions::GLSL_420,
+     GLSLExtension::ARB_shading_language_420pack},
+    {"set", LangOptions::GLSL_420, GLSLExtension::ARB_shading_language_420pack},
+    {"offset", LangOptions::GLSL_420, std::nullopt},
+    {"align", LangOptions::GLSL_420, std::nullopt},
+    {"early_fragment_tests", LangOptions::GLSL_420, std::nullopt},
+    {"depth_any", LangOptions::GLSL_420, GLSLExtension::ARB_conservative_depth},
+    {"depth_greater", LangOptions::GLSL_420,
+     GLSLExtension::ARB_conservative_depth},
+    {"depth_less", LangOptions::GLSL_420,
+     GLSLExtension::ARB_conservative_depth},
+    {"depth_unchanged", LangOptions::GLSL_420,
+     GLSLExtension::ARB_conservative_depth},
+    {"std430", LangOptions::GLSL_430, std::nullopt},
+    {"component", LangOptions::GLSL_440, GLSLExtension::ARB_enhanced_layouts},
+    {"xfb_buffer", LangOptions::GLSL_440, std::nullopt},
+    {"xfb_offset", LangOptions::GLSL_440, std::nullopt},
+    {"xfb_stride", LangOptions::GLSL_440, std::nullopt},
+    {"xfb_size", LangOptions::GLSL_440, std::nullopt},
+    {"invocations", LangOptions::GLSL_400, GLSLExtension::ARB_gpu_shader5},
+    {"stream", LangOptions::GLSL_400, GLSLExtension::ARB_gpu_shader5},
+    {"vertices", LangOptions::GLSL_400, GLSLExtension::ARB_tessellation_shader},
+    {"quads", LangOptions::GLSL_400, GLSLExtension::ARB_tessellation_shader},
+    {"isolines", LangOptions::GLSL_400, GLSLExtension::ARB_tessellation_shader},
+    {"equal_spacing", LangOptions::GLSL_400,
+     GLSLExtension::ARB_tessellation_shader},
+    {"fractional_even_spacing", LangOptions::GLSL_400,
+     GLSLExtension::ARB_tessellation_shader},
+    {"fractional_odd_spacing", LangOptions::GLSL_400,
+     GLSLExtension::ARB_tessellation_shader},
+    {"cw", LangOptions::GLSL_400, GLSLExtension::ARB_tessellation_shader},
+    {"ccw", LangOptions::GLSL_400, GLSLExtension::ARB_tessellation_shader},
+};
+// The formats of an image, which are identifiers of layout too.
+constexpr StringRef IMAGE_FORMATS[] = {
+    "rgba32f",
+    "rgba16f",
+    "r32f",
+    "rgba32ui",
+    "rgba16ui",
+    "r32ui",
+    "rgba32i",
+    "rgba16i",
+    "r32i",
+    "rgba8",
+    "r8",
+    "rg8",
+    "rgb8",
+    "rgba8_snorm",
+    "r8_snorm",
+    "rg8_snorm",
+    "rgb8_snorm",
+    "rgba16i",
+    "rg16i",
+    "rgb16i",
+    "rgba8i",
+    "r8i",
+    "rg8i",
+    "rgb8i",
+    "rgba8ui",
+    "r8ui",
+    "rg8ui",
+    "rgb8ui",
+    "rgba16ui",
+    "rg16ui",
+    "rgb16ui",
+    "r16f",
+    "rg16f",
+    "rgb16f",
+    "r11f_g11f_b10f",
+    "r16",
+    "rg16",
+    "rgb16",
+    "r16_snorm",
+    "rg16_snorm",
+    "rgb16_snorm",
+    "r16i",
+    "rg16i",
+    "rgb16i",
+    "r16ui",
+    "rg16ui",
+    "rgb16ui",
+    "r32ui",
+    "rg32ui",
+    "rgb32ui",
+    "rg32i",
+    "rgb32i",
+    "rg32f",
+    "rgb32f",
+    "rgb10_a2",
+    "rgb10_a2ui",
+    "bgra8",
+    "bgra8_snorm",
+    "rgba16_snorm",
+    "rgba16_sfloat",
+    "r64f",
+    "rg64f",
+    "r64i",
+    "rg64i",
+    "r64ui",
+    "rg64ui",
+};
+
+// Whether \p Name is one of the lists above.
+bool isLayoutIdentifier(StringRef Name, bool &TakesValue) {
+  for (const auto &I : LAYOUT_IDENTIFIERS)
+    if (Name == I[0]) {
+      TakesValue = !I[1].empty();
+      return true;
+    }
+  TakesValue = false;
+  return llvm::is_contained(IMAGE_FORMATS, Name);
+}
+
+// Whether \p Record is a block of buffer_reference: its name is the type
+// of what it declares, reached through no instance.
+bool isReferenceBlock(const RecordDecl *Record) {
+  return Record && hasLayoutIdentifier(Record, "buffer_reference");
+}
+
+// Whether \p V is a built-in declared again: what has its name is in a
+// built-in header. The declaration is not chained to it yet, so it is looked
+// for.
+bool redeclaresBuiltIn(Sema &S, Scope *S_, const VarDecl *V) {
+  LookupResult Found(S, V->getDeclName(), V->getLocation(),
+                     Sema::LookupOrdinaryName);
+  S.LookupName(Found, S_);
+  for (NamedDecl *D : Found)
+    if (S.getSourceManager().isInSystemHeader(D->getLocation()))
+      return true;
   return false;
+}
+
+// Whether \p T is an interface block, whose instance is what is declared.
+bool isBlockType(QualType T) {
+  const auto *Record = T->getAsRecordDecl();
+  return Record && Record->getAttr<GLSLStorageAttr>();
+}
+
+// Whether \p T is an interface block or an array of them: what its
+// declaration declares is the instance.
+bool isBlockOrArrayOfBlocks(Sema &S, QualType T) {
+  return isBlockType(S.Context.getBaseElementType(T));
+}
+
+// The words GLSL keeps for a later version, which are no keyword of C++:
+// the rest of its reserved words is.
+constexpr StringRef RESERVED_IDENTIFIERS[] = {
+    "active", "common",    "filter",   "input",  "interface",
+    "output", "partition", "resource", "superp", "fixed",
+};
+
+// The primitives an interface of a stage goes by.
+constexpr StringRef INPUT_PRIMITIVES[] = {
+    "points",          "lines",     "line_strip",
+    "triangle_strip",  "triangles", "triangles_adjacency",
+    "lines_adjacency", "quads",     "isolines",
+};
+constexpr StringRef OUTPUT_PRIMITIVES[] = {"points", "line_strip",
+                                           "triangle_strip"};
+
+// The identifiers of layout that are a non-negative integer.
+bool isNonNegativeLayoutIdentifier(StringRef Name) {
+  return Name == "binding" || Name == "set" || Name == "location" ||
+         Name == "component" || Name == "index" || Name == "offset" ||
+         Name == "align" || Name == "input_attachment_index" ||
+         Name == "stream" || Name.starts_with("xfb_") || Name == "vertices" ||
+         Name == "max_vertices" || Name == "invocations" ||
+         Name == "constant_id" || Name.starts_with("local_size");
+}
+
+// The word a storage qualifier is written with.
+const char *nameOfStorage(GLSLStorageAttr::StorageType Storage) {
+  switch (Storage) {
+  case GLSLStorageAttr::Uniform:
+    return "uniform";
+  case GLSLStorageAttr::Buffer:
+    return "buffer";
+  case GLSLStorageAttr::Shared:
+    return "shared";
+  case GLSLStorageAttr::In:
+    return "in";
+  case GLSLStorageAttr::Out:
+    return "out";
+  case GLSLStorageAttr::InOut:
+    return "inout";
+  }
+  llvm_unreachable("a storage qualifier");
+}
+
+// The kind of a storage qualifier, from how it is spelled: the value the
+// attribute carries is set by its making from a spelling not at all.
+GLSLStorageAttr::StorageType storageOf(const GLSLStorageAttr *A) {
+  return A->isUniform()  ? GLSLStorageAttr::Uniform
+         : A->isBuffer() ? GLSLStorageAttr::Buffer
+         : A->isShared() ? GLSLStorageAttr::Shared
+         : A->isIn()     ? GLSLStorageAttr::In
+         : A->isOut()    ? GLSLStorageAttr::Out
+                         : GLSLStorageAttr::InOut;
+}
+
+// The word an interpolation, an auxiliary or a memory qualifier is written
+// with.
+const char *nameOfQualifier(const Attr *A) {
+  if (const auto *I = dyn_cast<GLSLInterpolationAttr>(A))
+    return I->isSmooth() ? "smooth" : I->isFlat() ? "flat" : "noperspective";
+  if (const auto *X = dyn_cast<GLSLAuxiliaryAttr>(A))
+    return X->isCentroid() ? "centroid" : X->isSample() ? "sample" : "patch";
+  if (const auto *M = dyn_cast<GLSLMemoryAttr>(A))
+    return M->isCoherent()             ? "coherent"
+           : M->isRestrict()           ? "restrict"
+           : M->isReadonly()           ? "readonly"
+           : M->isWriteonly()          ? "writeonly"
+           : M->isNontemporal()        ? "nontemporal"
+           : M->isNonuniform()         ? "nonuniformEXT"
+           : M->isSubgroupuniformEXT() ? "subgroupuniformEXT"
+                                       : "";
+  return "";
+}
+
+// An opaque type: a sampler, a texture, an image or a subpass input, which
+// the built-in header declares as a structure with nothing in it.
+bool isOpaqueType(QualType T) {
+  const auto *Record = T->getAsRecordDecl();
+  return Record && Record->field_empty();
+}
+
+// An image: an opaque type whose name says image.
+bool isImageType(QualType T) {
+  return isOpaqueType(T) && T->getAsRecordDecl()->getName().contains("image");
+}
+
+// A subpass input: an opaque type whose name says subpass.
+bool isSubpassInputType(QualType T) {
+  return isOpaqueType(T) &&
+         T->getAsRecordDecl()->getName().starts_with("subpassInput");
+}
+
+// The first format of an image in the layout of \p D, if one is written.
+std::optional<StringRef> imageFormatOf(ArrayRef<LayoutIdentifier> Layout) {
+  for (const LayoutIdentifier &I : Layout) {
+    StringRef Name = I.Name->getName();
+    if (llvm::is_contained(IMAGE_FORMATS, Name))
+      return Name;
+  }
+  return std::nullopt;
+}
+
+// The declarations the qualifiers of an argument come from: the variable it
+// names, through members, and the member itself.
+void qualifierDeclsOf(const Expr *E, SmallVectorImpl<const Decl *> &Out) {
+  while (true) {
+    E = E->IgnoreParenCasts();
+    if (const auto *M = dyn_cast<MemberExpr>(E)) {
+      Out.push_back(M->getMemberDecl());
+      E = M->getBase();
+      continue;
+    }
+    if (const auto *S = dyn_cast<ArraySubscriptExpr>(E)) {
+      E = S->getBase();
+      continue;
+    }
+    if (const auto *Ref = dyn_cast<DeclRefExpr>(E))
+      Out.push_back(Ref->getDecl());
+    return;
+  }
+}
+
+// Where the type of \p D is written.
+SourceLocation typeLocation(const DeclaratorDecl *D) {
+  return D->getTypeSourceInfo()
+             ? D->getTypeSourceInfo()->getTypeLoc().getBeginLoc()
+             : D->getLocation();
+}
+
+// Whether the stage is one of the two tessellation shaders.
+bool isTessellationStage(LangOptions::GLSLShaderStage Stage) {
+  return Stage == LangOptions::GLSL_StageTessControl ||
+         Stage == LangOptions::GLSL_StageTessEvaluation;
 }
 
 // The component count of a vector or a matrix, of its element type otherwise.
@@ -458,6 +872,10 @@ QualType checkOperation(Sema &S, SemaGLSL &GLSL, BinaryOperatorKind Opc,
     LHS = spreadTo(S, LHS.get(), Common);
     RHS = spreadTo(S, RHS.get(), Common);
   };
+
+  // The comma: the left operand is evaluated, and the right one is the value.
+  if (Opc == BO_Comma)
+    return B;
 
   switch (Opc) {
   case BO_Add:
@@ -601,6 +1019,23 @@ bool SemaGLSL::checkExtension(Sema &S, NamedDecl *D, SourceLocation Loc) {
 
 StmtResult SemaGLSL::ActOnDiscardStmt(DiscardStmt::Kind Kind,
                                       SourceLocation DiscardLoc) {
+  const LangOptions &LangOpts = SemaRef.getLangOpts();
+  StringRef Name = Kind == DiscardStmt::Kind::Discard  ? "discard"
+                   : Kind == DiscardStmt::Kind::Demote ? "demote"
+                                                       : "terminateInvocation";
+  // The two of an extension are of it, and all three end what a fragment
+  // shader writes, alone.
+  std::optional<GLSLExtension> Extension;
+  if (Kind == DiscardStmt::Kind::Demote)
+    Extension = GLSLExtension::EXT_demote_to_helper_invocation;
+  else if (Kind == DiscardStmt::Kind::TerminateInvocation)
+    Extension = GLSLExtension::EXT_terminate_invocation;
+  if (Extension &&
+      !SemaRef.getPreprocessor().isGLSLExtensionEnabled(*Extension))
+    Diag(DiscardLoc, diag::err_glsl_undeclared) << Name;
+  else if (LangOpts.getGLSLStage() != LangOptions::GLSL_StageFragment)
+    Diag(DiscardLoc, diag::err_glsl_not_in_stage)
+        << Name << getGLSLShaderStageName(LangOpts.getGLSLStage());
   return new (SemaRef.Context) DiscardStmt(Kind, DiscardLoc);
 }
 
@@ -1235,18 +1670,147 @@ bool SemaGLSL::checkInOutArgument(Expr *Arg, ParmVarDecl *Param) {
   const auto *Storage = Param->getAttr<GLSLStorageAttr>();
   if (!Storage || !(Storage->isOut() || Storage->isInout()))
     return false;
-  if (Arg->isLValue() && !Arg->getType().isConstQualified())
-    return false;
+  if (checkLValue(Arg, "assign")) {
+    // And then that it cannot be passed, as the reference compiler says.
+    Diag(Arg->getBeginLoc(), diag::err_glsl_out_argument)
+        << Arg->getSourceRange();
+    return true;
+  }
+  return false;
+}
 
-  // In the words of glslang: what is wrong with the argument, and then that
-  // it cannot be passed.
-  Expr *Inner = Arg->IgnoreParens();
-  bool Const = Arg->getType().isConstQualified() ||
-               isa<FloatingLiteral, IntegerLiteral, CXXBoolLiteralExpr>(Inner);
-  Diag(Arg->getBeginLoc(), diag::err_glsl_lvalue_required)
-      << Const << Arg->getSourceRange();
-  Diag(Arg->getBeginLoc(), diag::err_glsl_out_argument)
-      << Arg->getSourceRange();
+bool SemaGLSL::checkMemoryQualifiers(Expr *Arg, ParmVarDecl *Param,
+                                     SourceLocation Loc) {
+  SmallVector<const Decl *, 4> Decls;
+  qualifierDeclsOf(Arg, Decls);
+  bool Bad = false;
+  auto Has = [](ArrayRef<const Decl *> Ds, bool Write) {
+    for (const Decl *D : Ds)
+      for (const auto *A : attrsOf<GLSLMemoryAttr>(D))
+        if (Write ? A->isWriteonly() : A->isReadonly())
+          return true;
+    return false;
+  };
+  for (bool Write : {true, false})
+    if (Has(Decls, Write) && !Has(ArrayRef<const Decl *>(Param), Write)) {
+      Diag(Loc, diag::err_glsl_memory_qualifier)
+          << (Write ? "writeonly" : "readonly");
+      Bad = true;
+    }
+  return Bad;
+}
+
+bool SemaGLSL::checkLValue(Expr *E, StringRef Op) {
+  // An array is written as a whole when its elements are, which is not what
+  // the rule of C++ says of it.
+  if (const auto *AT = E->getType()->getAsArrayTypeUnsafe()) {
+    bool Const = E->getType().isConstQualified() ||
+                 AT->getElementType().isConstQualified();
+    if (E->isLValue() && !Const)
+      return false;
+    Diag(E->getBeginLoc(), diag::err_glsl_lvalue_required)
+        << Op << Const << E->getSourceRange();
+    return true;
+  }
+  // A name reached through members, elements and swizzles: what it names
+  // says why it cannot be written.
+  const Expr *Name = E;
+  while (true) {
+    Name = Name->IgnoreParenCasts();
+    if (const auto *M = dyn_cast<MemberExpr>(Name)) {
+      Name = M->getBase();
+      continue;
+    }
+    if (const auto *S = dyn_cast<ArraySubscriptExpr>(Name)) {
+      // In a tessellation control shader the per-vertex output is indexed by
+      // gl_InvocationID, and the index is one of the patch's vertices.
+      if (SemaRef.getLangOpts().getGLSLStage() ==
+          LangOptions::GLSL_StageTessControl) {
+        const auto *Base =
+            dyn_cast<DeclRefExpr>(S->getBase()->IgnoreParenCasts());
+        const auto *Of = Base ? dyn_cast<VarDecl>(Base->getDecl()) : nullptr;
+        if (Of && Of->getName() == "gl_out") {
+          const Expr *Index = S->getIdx()->IgnoreParenCasts();
+          std::optional<llvm::APSInt> Constant;
+          Expr::EvalResult Evaluated;
+          if (!Index->isTypeDependent() &&
+              Index->EvaluateAsInt(Evaluated, SemaRef.Context))
+            Constant = Evaluated.Val.getInt();
+          const auto *By = dyn_cast<DeclRefExpr>(Index);
+          const auto *ByWhat = By ? dyn_cast<VarDecl>(By->getDecl()) : nullptr;
+          if (Constant && Vertices && Constant->getZExtValue() >= Vertices) {
+            Diag(S->getBeginLoc(), diag::err_glsl_index_out_of_range)
+                << std::to_string(Constant->getSExtValue());
+            return true;
+          }
+          if (!ByWhat || ByWhat->getName() != "gl_InvocationID") {
+            Diag(S->getBeginLoc(), diag::err_glsl_tesc_index);
+            return true;
+          }
+        }
+      }
+      Name = S->getBase();
+      continue;
+    }
+    if (const auto *W = dyn_cast<ExtVectorElementExpr>(Name)) {
+      Name = W->getBase();
+      continue;
+    }
+    break;
+  }
+  const auto *Ref = dyn_cast<DeclRefExpr>(Name);
+  const auto *V = Ref ? dyn_cast<VarDecl>(Ref->getDecl()) : nullptr;
+  // A parameter is written as any variable is, but a sampler never.
+  if (V && isa<ParmVarDecl>(V) && !isOpaqueType(V->getType()))
+    V = nullptr;
+
+  // What keeps it from being written: an input or a uniform whatever clang
+  // says of the type (a built-in output is one to write); then what is const
+  // or no l-value.
+  const char *Why = nullptr;
+  StringRef Of;
+  if (V) {
+    const auto *Storage = V->getAttr<GLSLStorageAttr>();
+    if (Storage && !V->getDeclName())
+      Storage = attrsOf<GLSLStorageAttr>(V).back();
+    if (V->getDeclName())
+      Of = V->getName();
+    if (Of == "gl_FragCoord")
+      Why = "can't modify gl_FragCoord";
+    else if (Storage && Storage->isUniform())
+      Why = "can't modify a uniform";
+    else if (Storage && Storage->isIn())
+      Why = "can't modify shader input";
+    else if (isOpaqueType(V->getType()))
+      Why = "can't modify a sampler";
+    if (Why) {
+      // What has no name of its own, the instance of a block that names
+      // none, is said without one.
+      if (Of.empty())
+        Diag(E->getBeginLoc(), diag::err_glsl_lvalue_required)
+            << Op << false << E->getSourceRange();
+      else
+        Diag(E->getBeginLoc(), diag::err_glsl_lvalue_named)
+            << Op << Of << Why << E->getSourceRange();
+      return true;
+    }
+  }
+  Of = StringRef();
+  Expr::isModifiableLvalueResult Kind = E->isModifiableLvalue(SemaRef.Context);
+  if (Kind == Expr::MLV_Valid)
+    return false;
+  if (Kind == Expr::MLV_ConstQualified)
+    Why = "can't modify a const";
+  else if (!E->isLValue() &&
+           isa<FloatingLiteral, IntegerLiteral, CXXBoolLiteralExpr>(
+               E->IgnoreParenCasts()))
+    Why = "can't modify a const";
+  if (Of.empty())
+    Diag(E->getBeginLoc(), diag::err_glsl_lvalue_required)
+        << Op << (Why != nullptr) << E->getSourceRange();
+  else
+    Diag(E->getBeginLoc(), diag::err_glsl_lvalue_named)
+        << Op << Of << Why << E->getSourceRange();
   return true;
 }
 
@@ -1539,13 +2103,24 @@ bool SemaGLSL::hasQualifier(const ParsedAttributesView &Attributes) {
   return false;
 }
 
-void SemaGLSL::ActOnBlockWithoutInstance(Scope *S, RecordDecl *Block,
-                                         SourceLocation Loc) {
+void SemaGLSL::ActOnBlockWithoutInstance(
+    Scope *S, RecordDecl *Block, SourceLocation Loc,
+    const ParsedAttributesView &Qualifiers) {
   ASTContext &Context = SemaRef.Context;
   DeclContext *Where = SemaRef.CurContext;
+  checkBlock(S, Block);
+  if (isReferenceBlock(Block))
+    return;
 
   // A block defined again, as a shader does with gl_PerVertex, keeps the
-  // instance it has: its members are reached through that one already.
+  // instance it has: its members are reached through that one already. What
+  // is written on it is looked at here, as that instance is not theirs. The
+  // built-in header declares its own: there nothing is declared again.
+  if (SemaRef.getSourceManager().isInSystemHeader(Block->getLocation()) &&
+      !SemaRef.getSourceManager().isInSystemHeader(Loc)) {
+    checkRedeclaredBlock(Loc, Qualifiers);
+    return;
+  }
   for (Decl *D : Where->decls())
     if (auto *V = dyn_cast<VarDecl>(D))
       if (V->isImplicit() && V->getType()->getAsRecordDecl() == Block)
@@ -1557,9 +2132,9 @@ void SemaGLSL::ActOnBlockWithoutInstance(Scope *S, RecordDecl *Block,
                                       Context.getCanonicalTagType(Block),
                                       nullptr, StorageClass::SC_None);
   Instance->setImplicit();
-  // What is written on the block is written on its instance.
-  for (Attr *A : Block->attrs())
-    Instance->addAttr(A);
+  // What is written on the block is written on its instance: of this
+  // declaration, as a block declared again keeps the first one's fields.
+  SemaRef.ProcessDeclAttributeList(S, Instance, Qualifiers);
   Where->addDecl(Instance);
 
   // A member is then an indirect field: `view` is `Instance.view`. The chain
@@ -1572,5 +2147,1199 @@ void SemaGLSL::ActOnBlockWithoutInstance(Scope *S, RecordDecl *Block,
         Context, Where, Field->getLocation(), Field->getIdentifier(),
         Field->getType(), llvm::MutableArrayRef<NamedDecl *>(Chain, 2));
     Where->addDecl(Member);
+  }
+}
+
+void SemaGLSL::checkRedeclaredBlock(SourceLocation Loc,
+                                    const ParsedAttributesView &Qualifiers) {
+  const LangOptions &LangOpts = SemaRef.getLangOpts();
+  LangOptions::GLSLShaderStage Stage = LangOpts.getGLSLStage();
+  StringRef StageName = getGLSLShaderStageName(Stage);
+  bool In = false, Out = false;
+  for (const ParsedAttr &A : Qualifiers) {
+    StringRef Name = A.getAttrName() ? A.getAttrName()->getName() : StringRef();
+    switch (A.getKind()) {
+    case ParsedAttr::AT_GLSLInterpolation:
+      Diag(A.getLoc(), diag::err_glsl_interpolation_on_block);
+      break;
+    case ParsedAttr::AT_GLSLAuxiliary:
+      if (Name == "patch" && !isTessellationStage(Stage))
+        Diag(A.getLoc(), diag::err_glsl_not_in_stage) << "patch" << StageName;
+      else
+        Diag(A.getLoc(), diag::err_glsl_auxiliary_on_block) << Name;
+      break;
+    case ParsedAttr::AT_GLSLInvariant:
+      Diag(A.getLoc(), diag::err_glsl_invariant_on_block);
+      break;
+    case ParsedAttr::AT_GLSLStorage:
+      if (Name == "inout")
+        Diag(A.getLoc(), diag::err_glsl_inout_global);
+      In = In || Name == "in";
+      Out = Out || Name == "out";
+      break;
+    default:
+      break;
+    }
+  }
+  if (In && Out)
+    Diag(Loc, diag::err_glsl_inout_global);
+  // An input is of every stage but the first, an output of every one but the
+  // last two.
+  if (In && Stage == LangOptions::GLSL_StageVertex)
+    Diag(Loc, diag::err_glsl_block_not_in_stage) << 0 << StageName;
+  if (Out && (Stage == LangOptions::GLSL_StageFragment ||
+              Stage == LangOptions::GLSL_StageCompute))
+    Diag(Loc, diag::err_glsl_block_not_in_stage) << 1 << StageName;
+}
+
+void SemaGLSL::checkLiteralExtension(
+    Sema &S, SourceLocation Loc, std::initializer_list<StringRef> What,
+    std::initializer_list<GLSLExtension> Extensions) {
+  for (GLSLExtension E : Extensions)
+    if (S.getPreprocessor().isGLSLExtensionEnabled(E))
+      return;
+  std::vector<std::string> Names;
+  for (GLSLExtension E : Extensions)
+    Names.push_back(std::string(getGLSLExtensionName(E)));
+  Diag(Loc, diag::err_glsl_extension_not_requested)
+      << llvm::join(What, "") << llvm::join(Names, " or ");
+}
+
+// --- the restrictions of Vulkan's GLSL, as the reference compiler has them
+// -------------------------, as the reference compiler has them
+// -------------------------
+
+void SemaGLSL::checkQualifiers(Scope *S, Decl *D) {
+  SourceManager &SM = SemaRef.getSourceManager();
+  if (SM.isInSystemHeader(D->getLocation()))
+    return;
+  const LangOptions &LangOpts = SemaRef.getLangOpts();
+  LangOptions::GLSLShaderStage Stage = LangOpts.getGLSLStage();
+  StringRef StageName = getGLSLShaderStageName(Stage);
+  bool Tessellation = isTessellationStage(Stage);
+  bool InFunction = D->getDeclContext()->isFunctionOrMethod();
+
+  // An implicit declaration is the compiler's own, not the shader's: the
+  // assignment of a structure brings one of a pointer-like kind.
+  if (D->isImplicit())
+    return;
+
+  // A word GLSL keeps for later, which C++ does not know as a keyword.
+  if (const auto *N = dyn_cast<NamedDecl>(D))
+    if (N->getDeclName().isIdentifier() &&
+        llvm::is_contained(RESERVED_IDENTIFIERS, N->getName()))
+      Diag(N->getLocation(), diag::err_glsl_reserved_word) << N->getName();
+
+  // The names the built-ins own, which a shader declares again but names anew
+  // never.
+  bool BuiltInAgain = false;
+  if (const auto *V = dyn_cast<VarDecl>(D))
+    if (!isa<ParmVarDecl>(V) && V->getDeclName().isIdentifier() &&
+        V->getName().starts_with("gl_")) {
+      // The instance of a block that declares a built-in again is one too.
+      const Decl *Previous = V->getPreviousDecl();
+      BuiltInAgain =
+          !InFunction &&
+          ((Previous && SM.isInSystemHeader(Previous->getLocation())) ||
+           isBlockOrArrayOfBlocks(SemaRef, V->getType()) ||
+           redeclaresBuiltIn(SemaRef, S, V));
+      if (!BuiltInAgain)
+        Diag(V->getLocation(), diag::err_glsl_reserved_identifier)
+            << V->getDeclName();
+    }
+
+  // No pointer and no reference: not as a type, and not as what a function
+  // returns.
+  QualType Declared;
+  if (const auto *VD = dyn_cast<ValueDecl>(D))
+    Declared = VD->getType();
+  else if (const auto *FD = dyn_cast<FunctionDecl>(D))
+    Declared = FD->getReturnType();
+  if (!Declared.isNull() &&
+      (Declared->isPointerType() || Declared->isReferenceType())) {
+    Diag(D->getBeginLoc(), diag::err_glsl_pointer)
+        << (Declared->isReferenceType() ? 0 : 1);
+    if (!isa<FunctionDecl>(D))
+      return;
+  }
+
+  // The subroutines are of OpenGL.
+  if (const auto *Subroutine = D->getAttr<GLSLSubroutineAttr>()) {
+    Diag(Subroutine->getLocation(), diag::err_glsl_not_in_spirv)
+        << "subroutine";
+    if (InFunction && !isa<ParmVarDecl>(D))
+      Diag(Subroutine->getLocation(), diag::err_glsl_nested_scope)
+          << "subroutine";
+    Diag(Subroutine->getLocation(), diag::err_glsl_unimplemented)
+        << "subroutine";
+  }
+
+  auto Storages = attrsOf<GLSLStorageAttr>(D);
+  auto hasStorage = [&](GLSLStorageAttr::StorageType K) {
+    return llvm::any_of(Storages,
+                        [K](const auto *A) { return storageOf(A) == K; });
+  };
+  SmallVector<LayoutIdentifier, 4> Layout;
+  layoutIdentifiers(D, Layout);
+  checkLayout(D);
+  auto hasLayout = [&](StringRef Name) {
+    return llvm::any_of(
+        Layout, [&](const LayoutIdentifier &I) { return I.Name->isStr(Name); });
+  };
+
+  // The qualifiers of a function are those of its return type: none is
+  // allowed, but one of interpolation or a precision.
+  if (const auto *F = dyn_cast<FunctionDecl>(D)) {
+    for (const auto *A : Storages) {
+      GLSLStorageAttr::StorageType K = storageOf(A);
+      if (K == GLSLStorageAttr::InOut)
+        Diag(A->getLocation(), diag::err_glsl_inout_global);
+      else if (K == GLSLStorageAttr::Buffer)
+        Diag(A->getLocation(), diag::err_glsl_buffers_blocks_only);
+      else
+        Diag(A->getLocation(), diag::err_glsl_return_qualifiers)
+            << nameOfStorage(K);
+    }
+    if (F->getReturnType().isConstQualified())
+      Diag(F->getBeginLoc(), diag::err_glsl_return_qualifiers) << "const";
+    for (const auto *A : attrsOf<GLSLMemoryAttr>(D))
+      if (!A->isNonuniform())
+        Diag(A->getLocation(), diag::err_glsl_memory_on_this_type);
+    return;
+  }
+
+  // A parameter takes in, out, inout and a precision: nothing else.
+  if (const auto *P = dyn_cast<ParmVarDecl>(D)) {
+    if (const auto *Record = P->getType()->getAsRecordDecl())
+      if (Record->getAttr<GLSLStorageAttr>() && !isReferenceBlock(Record))
+        Diag(typeLocation(P), diag::err_glsl_block_type_used) << P->getType();
+    for (const auto *A : Storages) {
+      GLSLStorageAttr::StorageType K = storageOf(A);
+      if (K == GLSLStorageAttr::Uniform || K == GLSLStorageAttr::Buffer)
+        Diag(A->getLocation(), diag::err_glsl_storage_not_on_parameter)
+            << nameOfStorage(K);
+      else if (K == GLSLStorageAttr::Shared &&
+               Stage != LangOptions::GLSL_StageCompute)
+        Diag(A->getLocation(), diag::err_glsl_not_in_stage)
+            << "shared" << StageName;
+    }
+    for (const auto *A : attrsOf<GLSLInterpolationAttr>(D))
+      Diag(A->getLocation(), diag::err_glsl_auxiliary_on_parameter);
+    for (const auto *A : attrsOf<GLSLAuxiliaryAttr>(D)) {
+      if (A->isPatch() && !Tessellation)
+        Diag(A->getLocation(), diag::err_glsl_not_in_stage)
+            << "patch" << StageName;
+      else
+        Diag(A->getLocation(), diag::err_glsl_auxiliary_on_parameter);
+    }
+    for (const auto *A : attrsOf<GLSLInvariantAttr>(D))
+      Diag(A->getLocation(), diag::err_glsl_invariant_on_parameter);
+    for (const auto *A : attrsOf<GLSLLayoutAttr>(D))
+      Diag(A->getLocation(), diag::err_glsl_layout_on_parameter);
+    // An opaque type goes in, never out.
+    if (isOpaqueType(P->getType()))
+      for (const auto *A : Storages)
+        if (A->isOut() || A->isInout())
+          Diag(typeLocation(P), diag::err_glsl_opaque_out_parameter)
+              << P->getType();
+    return;
+  }
+
+  // A member of a structure takes no storage, interpolation or layout
+  // qualifier; a member of an interface block what its block lets it.
+  if (const auto *M = dyn_cast<FieldDecl>(D)) {
+    if (const auto *Block = M->getType()->getAsRecordDecl())
+      if (Block->getAttr<GLSLStorageAttr>() && !isReferenceBlock(Block))
+        Diag(typeLocation(M), diag::err_glsl_block_type_used) << M->getType();
+    const RecordDecl *Record = M->getParent();
+    const auto *OfBlock = Record ? Record->getAttr<GLSLStorageAttr>() : nullptr;
+    bool InBlock = OfBlock != nullptr;
+    bool InBufferBlock =
+        InBlock && (OfBlock->isUniform() || OfBlock->isBuffer());
+    for (const auto *A : Storages)
+      if (InBufferBlock || !InBlock)
+        Diag(A->getLocation(), diag::err_glsl_qualifiers_on_member)
+            << M->getDeclName();
+      else if (storageOf(A) != storageOf(OfBlock))
+        Diag(A->getLocation(), diag::err_glsl_member_storage_contradicts)
+            << M->getDeclName();
+    auto CheckAuxiliary = [&](const Attr *A, bool Patch) {
+      if (Patch && !Tessellation)
+        Diag(A->getLocation(), diag::err_glsl_not_in_stage)
+            << "patch" << StageName;
+      else if (!InBlock)
+        Diag(A->getLocation(), diag::err_glsl_qualifiers_on_member)
+            << M->getDeclName();
+      else if (InBufferBlock)
+        Diag(A->getLocation(), diag::err_glsl_auxiliary_on_block_member)
+            << M->getDeclName();
+    };
+    for (const auto *A : attrsOf<GLSLInterpolationAttr>(D))
+      CheckAuxiliary(A, false);
+    for (const auto *A : attrsOf<GLSLAuxiliaryAttr>(D))
+      CheckAuxiliary(A, A->isPatch());
+    for (const auto *A : attrsOf<GLSLInvariantAttr>(D))
+      if (!(InBlock && OfBlock->isOut()))
+        Diag(A->getLocation(), diag::err_glsl_invariant_output_only);
+    for (const auto *A : attrsOf<GLSLLayoutAttr>(D)) {
+      if (!InBlock)
+        Diag(A->getLocation(), diag::err_glsl_layout_on_member)
+            << M->getDeclName();
+      else if (InBufferBlock && hasLayout("location"))
+        Diag(A->getLocation(), diag::err_glsl_location_on_buffer_member);
+    }
+    for (const auto *A : attrsOf<GLSLMemoryAttr>(D)) {
+      if (A->isNonuniform())
+        Diag(A->getLocation(), diag::err_glsl_nonuniform_on_member);
+      else if (!InBlock)
+        Diag(A->getLocation(), diag::err_glsl_memory_on_member)
+            << M->getDeclName();
+    }
+    // An array of no size is the last member of a storage buffer, alone.
+    if (M->getType()->isIncompleteArrayType() &&
+        !(InBlock && OfBlock->isBuffer()))
+      Diag(M->getLocation(), diag::err_glsl_array_size_required)
+          << M->getSourceRange();
+    return;
+  }
+
+  // What is left is a variable.
+  const auto *V = dyn_cast<VarDecl>(D);
+  if (!V)
+    return;
+  QualType T = V->getType();
+  bool Local = InFunction;
+  SourceLocation TypeLoc = typeLocation(V);
+
+  // The name of a block is not the type of a variable: its instance is made
+  // where the block is, and has the block's qualifier. One of a built-in
+  // declared again is an array, as `gl_out[]` is, or has no name.
+  if (const auto *Record =
+          SemaRef.Context.getBaseElementType(T)->getAsRecordDecl())
+    if (Record->getAttr<GLSLStorageAttr>() && !isReferenceBlock(Record)) {
+      bool OfTheBlock = LastBlockInstance == V && LastBlockOfInstance == Record;
+      if (!OfTheBlock) {
+        if (Storages.empty())
+          Diag(TypeLoc, diag::err_glsl_block_type_used)
+              << T.getUnqualifiedType();
+        else
+          Diag(TypeLoc, diag::err_glsl_syntax_identifier);
+      } else {
+        if (SM.isInSystemHeader(Record->getLocation()) &&
+            SemaRef.Context.getAsConstantArrayType(T))
+          Diag(V->getLocation(), diag::err_glsl_block_array_size)
+              << Record->getDeclName();
+        if (SM.isInSystemHeader(Record->getLocation()) && !T->isArrayType())
+          Diag(V->getLocation(), diag::err_glsl_block_instance_name)
+              << V->getDeclName();
+        if (InstancesOfLastBlock > 1)
+          Diag(V->getLocation(), diag::err_glsl_syntax_comma);
+      }
+    }
+
+  // A variable at file scope has one of the storages, and what it takes with
+  // it; in a function it has none of them.
+  for (const auto *A : Storages) {
+    GLSLStorageAttr::StorageType K = storageOf(A);
+    if (Local) {
+      Diag(A->getLocation(), diag::err_glsl_nested_scope) << nameOfStorage(K);
+      continue;
+    }
+    switch (K) {
+    case GLSLStorageAttr::InOut:
+      Diag(A->getLocation(), diag::err_glsl_inout_global);
+      break;
+    case GLSLStorageAttr::Buffer:
+      if (!isBlockOrArrayOfBlocks(SemaRef, T))
+        Diag(A->getLocation(), diag::err_glsl_buffers_blocks_only);
+      break;
+    case GLSLStorageAttr::Shared:
+      if (Stage != LangOptions::GLSL_StageCompute)
+        Diag(A->getLocation(), diag::err_glsl_not_in_stage)
+            << "shared" << StageName;
+      break;
+    case GLSLStorageAttr::Uniform:
+      // For Vulkan, what is not opaque is in a block.
+      if (!isOpaqueType(SemaRef.Context.getBaseElementType(T)) &&
+          !isBlockOrArrayOfBlocks(SemaRef, T))
+        Diag(A->getLocation(), diag::err_glsl_uniform_outside_block);
+      break;
+    case GLSLStorageAttr::In:
+    case GLSLStorageAttr::Out: {
+      bool In = K == GLSLStorageAttr::In;
+      // A built-in declared again brings what it takes.
+      if (BuiltInAgain)
+        break;
+      if (!hasLayout("location"))
+        Diag(A->getLocation(), diag::err_glsl_location_required);
+      // What is not interpolated is flat; a 64-bit one is not an output.
+      QualType E = elementsAre(T);
+      ScalarRank R = rankOf(E);
+      bool Flat = llvm::any_of(attrsOf<GLSLInterpolationAttr>(D),
+                               [](const auto *I) { return I->isFlat(); });
+      if (R == Double || R == Int64 || R == UInt64)
+        if (!In)
+          Diag(A->getLocation(), diag::err_glsl_out_no_64bit);
+      if ((isIntegerRank(R) || R == Double) && !Flat)
+        Diag(TypeLoc, diag::err_glsl_must_be_flat) << E << In;
+      break;
+    }
+    }
+  }
+
+  // `in out` is `inout`, which is of a parameter alone.
+  if (hasStorage(GLSLStorageAttr::In) && hasStorage(GLSLStorageAttr::Out))
+    Diag(Storages.front()->getLocation(), diag::err_glsl_inout_global);
+
+  auto Interpolations = attrsOf<GLSLInterpolationAttr>(D);
+  for (const auto *A : Interpolations) {
+    if (Local)
+      Diag(A->getLocation(), diag::err_glsl_nested_scope) << nameOfQualifier(A);
+    else if (Stage == LangOptions::GLSL_StageFragment &&
+             hasStorage(GLSLStorageAttr::Out))
+      Diag(A->getLocation(), diag::err_glsl_interpolation_frag_out);
+  }
+  if (Interpolations.size() > 1)
+    Diag(Interpolations[1]->getLocation(), diag::err_glsl_one_interpolation);
+  for (const auto *A : attrsOf<GLSLAuxiliaryAttr>(D)) {
+    if (A->isPatch() && !Tessellation)
+      Diag(A->getLocation(), diag::err_glsl_not_in_stage)
+          << "patch" << StageName;
+    else if (Local)
+      Diag(A->getLocation(), diag::err_glsl_nested_scope) << nameOfQualifier(A);
+  }
+  for (const auto *A : attrsOf<GLSLInvariantAttr>(D)) {
+    if (Local)
+      Diag(A->getLocation(), diag::err_glsl_nested_scope) << "invariant";
+    else if (!hasStorage(GLSLStorageAttr::Out))
+      Diag(A->getLocation(), diag::err_glsl_invariant_output_only);
+  }
+  if (Local && !attrsOf<GLSLLayoutAttr>(D).empty())
+    Diag(Layout.front().Loc, diag::err_glsl_layout_needs_storage)
+        << Layout.front().Name->getName();
+
+  // What the layout says is of the storage and the type: a binding is of a
+  // block or of an opaque type in uniform or buffer; a format is of an image,
+  // which has one or is writeonly; a subpass input says its index.
+  if (hasLayout("binding") && !BuiltInAgain) {
+    bool UniformOrBuffer = hasStorage(GLSLStorageAttr::Uniform) ||
+                           hasStorage(GLSLStorageAttr::Buffer);
+    bool BlockOrOpaque = isBlockOrArrayOfBlocks(SemaRef, T) ||
+                         isOpaqueType(SemaRef.Context.getBaseElementType(T));
+    if (!UniformOrBuffer)
+      Diag(V->getLocation(), diag::err_glsl_binding_needs_storage);
+    else if (!BlockOrOpaque)
+      Diag(V->getLocation(), diag::err_glsl_binding_needs_type);
+  }
+  if (std::optional<StringRef> Format = imageFormatOf(Layout))
+    if (!isImageType(SemaRef.Context.getBaseElementType(T)))
+      Diag(FormatLoc(Layout, *Format), diag::err_glsl_layout_only_images)
+          << *Format;
+  if (isImageType(SemaRef.Context.getBaseElementType(T)) &&
+      !imageFormatOf(Layout) &&
+      !llvm::any_of(attrsOf<GLSLMemoryAttr>(D),
+                    [](const auto *A) { return A->isWriteonly(); }))
+    Diag(TypeLoc, diag::err_glsl_version_feature)
+        << "image variables not declared 'writeonly' and without a format "
+           "layout qualifier";
+  if (isSubpassInputType(SemaRef.Context.getBaseElementType(T)) &&
+      !hasLayout("input_attachment_index"))
+    Diag(TypeLoc, diag::err_glsl_subpass_needs_index);
+
+  // The memory qualifiers are of a buffer, of a shared array, of an image and
+  // of a parameter; nonuniformEXT of an input or of a parameter.
+  bool OfBuffer = hasStorage(GLSLStorageAttr::Buffer) ||
+                  hasStorage(GLSLStorageAttr::Shared) || isImageType(T);
+  for (const auto *A : attrsOf<GLSLMemoryAttr>(D)) {
+    if (A->isNonuniform()) {
+      if (!Storages.empty() && !hasStorage(GLSLStorageAttr::In))
+        Diag(A->getLocation(), diag::err_glsl_nonuniform_in_only);
+    } else if (!Local && !OfBuffer) {
+      Diag(A->getLocation(), diag::err_glsl_memory_on_this_type);
+    }
+  }
+
+  // An opaque type is in a uniform variable, which says its binding, or in a
+  // parameter.
+  if (isOpaqueType(SemaRef.Context.getBaseElementType(T))) {
+    // In a function, the storage is said of first, as the reference compiler
+    // does.
+    if (Local && Storages.empty())
+      Diag(TypeLoc, diag::err_glsl_opaque_not_allowed) << T << V->getDeclName();
+    else if (!Local && !hasStorage(GLSLStorageAttr::Uniform))
+      Diag(TypeLoc, diag::err_glsl_opaque_not_allowed) << T << V->getDeclName();
+    else if (!Local && !hasLayout("binding"))
+      Diag(V->getLocation(), diag::err_glsl_binding_required);
+  }
+
+  // `const` is one storage beside the others, and one alone.
+  if (!Local && T.isConstQualified() && !Storages.empty())
+    Diag(Storages.front()->getLocation(), diag::err_glsl_too_many_storage)
+        << nameOfStorage(storageOf(Storages.front()));
+
+  // The interface block the variable is of.
+  if (const auto *Record = T->getAsRecordDecl())
+    if (Record->getAttr<GLSLStorageAttr>())
+      checkBlock(S, const_cast<RecordDecl *>(Record));
+}
+
+void SemaGLSL::checkBlock(Scope *S, RecordDecl *Block) {
+  SourceManager &SM = SemaRef.getSourceManager();
+  if (SM.isInSystemHeader(Block->getLocation()))
+    return;
+  const auto *Storage = Block->getAttr<GLSLStorageAttr>();
+  if (!Storage)
+    return;
+  const LangOptions &LangOpts = SemaRef.getLangOpts();
+  LangOptions::GLSLShaderStage Stage = LangOpts.getGLSLStage();
+  StringRef StageName = getGLSLShaderStageName(Stage);
+  bool Tessellation = isTessellationStage(Stage);
+
+  // The names of the built-in blocks, which a shader declares again but never
+  // names anew.
+  const Decl *Previous = Block->getPreviousDecl();
+  if (Block->getName().starts_with("gl_") &&
+      !(Previous && SM.isInSystemHeader(Previous->getLocation())))
+    Diag(Block->getLocation(), diag::err_glsl_block_name)
+        << Block->getDeclName();
+
+  // What is written on the block is written on the block, not on its members.
+  for (const auto *A : attrsOf<GLSLInterpolationAttr>(Block))
+    Diag(A->getLocation(), diag::err_glsl_interpolation_on_block);
+  for (const auto *A : attrsOf<GLSLAuxiliaryAttr>(Block)) {
+    if (A->isPatch() && !Tessellation)
+      Diag(A->getLocation(), diag::err_glsl_not_in_stage)
+          << "patch" << StageName;
+    else
+      Diag(A->getLocation(), diag::err_glsl_auxiliary_on_block)
+          << nameOfQualifier(A);
+  }
+  for (const auto *A : attrsOf<GLSLInvariantAttr>(Block))
+    Diag(A->getLocation(), diag::err_glsl_invariant_on_block);
+
+  // A block of uniforms or of a buffer says its binding, and has no location;
+  // an input is of every stage but the first, an output of every one but the
+  // last two.
+  SmallVector<LayoutIdentifier, 4> Layout;
+  layoutIdentifiers(Block, Layout);
+  checkLayout(Block);
+  auto Found = llvm::find_if(Layout, [](const LayoutIdentifier &I) {
+    return I.Name->isStr("location");
+  });
+  if (Storage->isUniform() || Storage->isBuffer()) {
+    if (Found != Layout.end())
+      Diag(Found->Loc, diag::err_glsl_location_on_block);
+    if (!hasLayoutIdentifier(Block, "binding") &&
+        !hasLayoutIdentifier(Block, "buffer_reference") &&
+        !hasLayoutIdentifier(Block, "push_constant"))
+      Diag(Block->getLocation(), diag::err_glsl_block_binding_required);
+  } else {
+    if (Storage->isIn() && Stage == LangOptions::GLSL_StageVertex)
+      Diag(Storage->getLocation(), diag::err_glsl_block_not_in_stage)
+          << 0 << StageName;
+    if (Storage->isOut() && (Stage == LangOptions::GLSL_StageFragment ||
+                             Stage == LangOptions::GLSL_StageCompute))
+      Diag(Storage->getLocation(), diag::err_glsl_block_not_in_stage)
+          << 1 << StageName;
+  }
+
+  // std430 is of a storage buffer: on uniforms it is of
+  // GL_EXT_scalar_block_layout.
+  if (Storage->isUniform() && hasLayoutIdentifier(Block, "std430") &&
+      !SemaRef.getPreprocessor().isGLSLExtensionEnabled(
+          GLSLExtension::EXT_scalar_block_layout))
+    Diag(Block->getLocation(), diag::err_glsl_extension_not_requested)
+        << "std430 requires the buffer storage qualifier"
+        << "GL_EXT_scalar_block_layout";
+  // An interface of Vulkan says the location of what goes through it: the
+  // block, or every member.
+  if ((Storage->isIn() || Storage->isOut()) &&
+      !hasLayoutIdentifier(Block, "location"))
+    for (const FieldDecl *F : Block->fields())
+      if (F->getIdentifier() && !hasLayoutIdentifier(F, "location"))
+        Diag(F->getLocation(), diag::err_glsl_location_required);
+
+  // No sampler, image or atomic counter is in a block.
+  for (const FieldDecl *F : Block->fields())
+    if (isOpaqueType(F->getType()))
+      Diag(F->getLocation(), diag::err_glsl_block_member_opaque)
+          << F->getDeclName();
+}
+
+void SemaGLSL::checkLayout(const Decl *D) {
+  SourceManager &SM = SemaRef.getSourceManager();
+  if (SM.isInSystemHeader(D->getLocation()))
+    return;
+  LangOptions::GLSLShaderStage Stage = SemaRef.getLangOpts().getGLSLStage();
+  StringRef StageName = getGLSLShaderStageName(Stage);
+  SmallVector<LayoutIdentifier, 4> Layout;
+  layoutIdentifiers(D, Layout);
+  for (const LayoutIdentifier &I : Layout) {
+    StringRef Name = I.Name->getName();
+    bool TakesValue = false;
+    if (!isLayoutIdentifier(Name, TakesValue) || (TakesValue && !I.Value)) {
+      Diag(I.Loc, diag::err_glsl_layout_unknown) << Name;
+      continue;
+    }
+    // What a stage alone has, and what it says of its value.
+    bool Compute = Stage == LangOptions::GLSL_StageCompute;
+    bool TessControl = Stage == LangOptions::GLSL_StageTessControl;
+    bool TessEval = Stage == LangOptions::GLSL_StageTessEvaluation;
+    bool Geometry = Stage == LangOptions::GLSL_StageGeometry;
+    bool Fragment = Stage == LangOptions::GLSL_StageFragment;
+    bool OfStage = true;
+    if (Name.starts_with("local_size"))
+      OfStage = Compute;
+    else if (Name == "vertices")
+      OfStage = TessControl;
+    else if (Name == "max_vertices" || Name == "stream")
+      OfStage = Geometry;
+    else if (Name == "early_fragment_tests" || Name == "post_depth_coverage" ||
+             Name == "depth_any" || Name == "depth_greater" ||
+             Name == "depth_less" || Name == "depth_unchanged" ||
+             Name == "origin_upper_left" || Name == "pixel_center_integer" ||
+             Name.starts_with("blend_support_"))
+      OfStage = Fragment;
+    else if (Name == "invocations")
+      OfStage = Geometry;
+    else if (Name == "triangles")
+      OfStage = Geometry || TessEval;
+    else if (Name == "points" || Name == "lines" || Name == "line_strip" ||
+             Name == "lines_adjacency" || Name == "triangle_strip" ||
+             Name == "triangles_adjacency")
+      OfStage = Geometry;
+    else if (Name == "quads" || Name == "isolines" ||
+             Name.ends_with("_spacing") || Name == "cw" || Name == "ccw")
+      OfStage = TessEval;
+    if (!OfStage)
+      Diag(I.Loc, I.Value ? diag::err_glsl_layout_not_in_stage
+                          : diag::err_glsl_layout_unknown)
+          << Name << StageName;
+    if (Name.starts_with("derivative_group"))
+      DerivativeGroupLayout = true;
+    // A location is of 3.30, or of GL_ARB_explicit_attrib_location. On the
+    // sides of the pipeline that separate shaders made, an output of any
+    // stage but the fragment one and an input of any stage but the vertex
+    // one, it is of 4.10 or of GL_ARB_separate_shader_objects.
+    if (Name == "location" && !SemaRef.getLangOpts().GLSLES) {
+      const Decl *Owner = D;
+      if (const auto *F = dyn_cast<FieldDecl>(D))
+        Owner = F->getParent();
+      bool In = false, Out = false;
+      for (const auto *A : attrsOf<GLSLStorageAttr>(Owner)) {
+        In = In || A->isIn();
+        Out = Out || A->isOut();
+      }
+      const auto &PP = SemaRef.getPreprocessor();
+      auto On = [&](GLSLExtension E) { return PP.isGLSLExtensionEnabled(E); };
+      const LangOptions &LangOpts = SemaRef.getLangOpts();
+      unsigned Version = static_cast<unsigned>(LangOpts.getGLSLVersion());
+      bool Separate = (Out && Stage != LangOptions::GLSL_StageFragment) ||
+                      (In && Stage != LangOptions::GLSL_StageVertex);
+      bool Explicit =
+          Version >= 330 || On(GLSLExtension::ARB_explicit_attrib_location);
+      bool Joined = !Separate || Version >= 410 ||
+                    On(GLSLExtension::ARB_separate_shader_objects);
+      if (!Explicit || !Joined)
+        Diag(I.Loc, diag::err_glsl_version_feature)
+            << (Separate ? (Out ? "location qualifier on output"
+                                : "location qualifier on input")
+                         : "location");
+    }
+    // What a version has, before the extension that has it.
+    const LangOptions &LangOpts = SemaRef.getLangOpts();
+    if (!LangOpts.GLSLES)
+      for (const auto &V : LAYOUT_VERSIONS)
+        if (Name == V.Name &&
+            static_cast<unsigned>(LangOpts.getGLSLVersion()) < V.Version &&
+            !(V.Extension &&
+              SemaRef.getPreprocessor().isGLSLExtensionEnabled(*V.Extension))) {
+          Diag(I.Loc, diag::err_glsl_version_feature) << Name;
+          break;
+        }
+    if (!I.Value)
+      continue;
+    std::optional<llvm::APSInt> Value =
+        I.Value->getIntegerConstantExpr(SemaRef.Context);
+    if (!Value)
+      continue;
+    // A value is not negative, and a size is at least one and not more than
+    // the implementation has.
+    if (isNonNegativeLayoutIdentifier(Name) && *Value < 0)
+      Diag(I.Loc, diag::err_glsl_layout_negative);
+    if (Name.starts_with("local_size")) {
+      if (*Value < 1)
+        Diag(I.Loc, diag::err_glsl_local_size_at_least_one) << Name;
+      unsigned Most = Name == "local_size_z" ? 64 : 1024;
+      if (*Value > Most)
+        Diag(I.Loc, diag::err_glsl_local_size_too_large);
+    }
+    if (Name == "vertices")
+      Vertices = Value->getZExtValue();
+    // Below 4.20, what is of a compute shader is of GL_ARB_compute_shader.
+    if (Compute && Name.starts_with("local_size") &&
+        !SemaRef.getLangOpts().GLSLES &&
+        SemaRef.getLangOpts().getGLSLVersion() < LangOptions::GLSL_420 &&
+        !SemaRef.getPreprocessor().isGLSLExtensionEnabled(
+            GLSLExtension::ARB_compute_shader))
+      Diag(I.Loc, diag::err_glsl_extension_not_requested)
+          << "compute shaders" << "GL_ARB_compute_shader";
+  }
+}
+
+void SemaGLSL::checkPrecisionType(DeclSpec &DS, SourceLocation Loc) {
+  Declarator D(DS, ParsedAttributesView::none(), DeclaratorContext::TypeName);
+  QualType T = SemaRef.GetTypeForDeclarator(D)->getType();
+  if (T.isNull())
+    return;
+  ScalarRank R = rankOf(T);
+  if (R == Float || R == Int || R == UInt || isOpaqueType(T))
+    return;
+  Diag(Loc, diag::err_glsl_precision_type) << T;
+}
+
+void SemaGLSL::checkTranslationUnit(Sema &S) {
+  SourceManager &SM = S.getSourceManager();
+  DeclContext *TU = S.Context.getTranslationUnitDecl();
+
+  // What the layouts of the shader say: the primitives of its interfaces, and
+  // the locations of its outputs, which two of them do not share.
+  bool InPrimitive = false, OutPrimitive = false, MaxVertices = false,
+       Vertices = false;
+  llvm::DenseMap<int64_t, SourceLocation> Locations;
+  for (Decl *D : TU->decls()) {
+    if (SM.isInSystemHeader(D->getLocation()))
+      continue;
+    const auto *Storage = D->getAttr<GLSLStorageAttr>();
+    bool In = Storage && Storage->isIn(), Out = Storage && Storage->isOut();
+    SmallVector<LayoutIdentifier, 4> Layout;
+    layoutIdentifiers(D, Layout);
+    for (const LayoutIdentifier &I : Layout) {
+      StringRef N = I.Name->getName();
+      Vertices |= Out && N == "vertices";
+      MaxVertices |= Out && N == "max_vertices";
+      InPrimitive |= In && llvm::is_contained(INPUT_PRIMITIVES, N);
+      OutPrimitive |= Out && llvm::is_contained(OUTPUT_PRIMITIVES, N);
+      // A built-in declared again brings its own location.
+      bool BuiltIn = isa_and_nonnull<VarDecl>(D) &&
+                     cast<VarDecl>(D)->getName().starts_with("gl_");
+      if (Out && N == "location" && I.Value && !BuiltIn)
+        if (std::optional<llvm::APSInt> V =
+                I.Value->getIntegerConstantExpr(S.Context)) {
+          auto Inserted =
+              Locations.try_emplace(V->getSExtValue(), D->getLocation());
+          if (!Inserted.second)
+            Diag(D->getLocation(), diag::err_glsl_location_overlap)
+                << static_cast<unsigned>(V->getZExtValue());
+        }
+    }
+  }
+  // What a stage has to say, as the reference compiler says it when it does
+  // not.
+  LangOptions::GLSLShaderStage Stage = S.getLangOpts().getGLSLStage();
+  unsigned Missing;
+  switch (Stage) {
+  case LangOptions::GLSL_StageTessControl:
+    Missing = 3;
+    break;
+  case LangOptions::GLSL_StageTessEvaluation:
+    Missing = 0;
+    break;
+  case LangOptions::GLSL_StageGeometry:
+    if (!InPrimitive)
+      Diag(SourceLocation(), diag::err_glsl_stage_layout) << 0;
+    if (!OutPrimitive)
+      Diag(SourceLocation(), diag::err_glsl_stage_layout) << 1;
+    Missing = 2;
+    break;
+  default:
+    return;
+  }
+  bool Has = Stage == LangOptions::GLSL_StageTessControl ? Vertices
+             : Stage == LangOptions::GLSL_StageGeometry  ? MaxVertices
+                                                         : InPrimitive;
+  if (!Has)
+    Diag(SourceLocation(), diag::err_glsl_stage_layout) << Missing;
+}
+
+// Whether every component of the value \p V, a vector or an array of them,
+// is a texel offset the implementation has.
+bool texelOffsetsInRange(const APValue &V) {
+  if (V.isVector()) {
+    for (unsigned I = 0, N = V.getVectorLength(); I != N; ++I)
+      if (V.getVectorElt(I).getInt() < -8 || V.getVectorElt(I).getInt() > 7)
+        return false;
+    return true;
+  }
+  if (V.isArray())
+    for (unsigned I = 0, N = V.getArraySize(); I != N; ++I)
+      if (!texelOffsetsInRange(V.getArrayInitializedElt(I)))
+        return false;
+  return true;
+}
+
+bool SemaGLSL::checkBuiltinCall(FunctionDecl *F, ArrayRef<Expr *> Args,
+                                SourceLocation Loc) {
+  ASTContext &Context = SemaRef.Context;
+  StringRef Name = F->getName();
+  auto Enabled = [&](GLSLExtension E) {
+    return SemaRef.getPreprocessor().isGLSLExtensionEnabled(E);
+  };
+
+  // The derivatives of a compute shader are of a layout that groups its
+  // invocations.
+  if (SemaRef.getLangOpts().getGLSLStage() == LangOptions::GLSL_StageCompute &&
+      !DerivativeGroupLayout &&
+      (Name.starts_with("dFd") || Name.starts_with("fwidth")))
+    Diag(Loc, diag::err_glsl_derivative_layout) << Name;
+
+  // A writeonly image is not read, and a readonly one is not written.
+  if (!Args.empty() && isImageType(Args[0]->getType())) {
+    SmallVector<const Decl *, 4> Decls;
+    qualifierDeclsOf(Args[0], Decls);
+    auto Has = [&](bool Write) {
+      return llvm::any_of(Decls, [&](const Decl *D) {
+        return llvm::any_of(attrsOf<GLSLMemoryAttr>(D), [&](const auto *A) {
+          return Write ? A->isWriteonly() : A->isReadonly();
+        });
+      });
+    };
+    bool Writes =
+        Name.starts_with("imageStore") || Name.starts_with("imageAtomic");
+    if ((Writes && Has(false)) || (Name == "imageLoad" && Has(true)))
+      Diag(Loc, diag::err_glsl_memory_qualifier)
+          << (Writes ? "readonly" : "writeonly");
+  }
+
+  // The samplerless texture functions, mix of integers, and fma of floats
+  // below 4.00 are of an extension.
+  bool Samplerless = llvm::is_contained({"textureSize", "textureQueryLevels",
+                                         "textureQuerySamples", "texelFetch",
+                                         "texelFetchOffset"},
+                                        Name);
+  bool IntegerMix = Name == "mix" && Args.size() >= 2 &&
+                    (isIntegerRank(rankOf(elementsAre(Args[0]->getType()))) ||
+                     isIntegerRank(rankOf(elementsAre(Args[1]->getType()))));
+  const LangOptions &LangOpts = SemaRef.getLangOpts();
+  bool OldFma = Name == "fma" && !Args.empty() && !LangOpts.GLSLES &&
+                LangOpts.getGLSLVersion() < LangOptions::GLSL_400 &&
+                rankOf(elementsAre(Args[0]->getType())) == Float;
+  if (Samplerless && !Args.empty())
+    if (const auto *R = Args[0]->getType()->getAsRecordDecl();
+        R && R->getName().contains("texture") &&
+        !Enabled(GLSLExtension::EXT_samplerless_texture_functions))
+      Diag(Loc, diag::err_glsl_extension_not_requested)
+          << Name << "GL_EXT_samplerless_texture_functions";
+  if (IntegerMix && !Enabled(GLSLExtension::EXT_shader_integer_mix))
+    Diag(Loc, diag::err_glsl_extension_not_requested)
+        << "mix" << "GL_EXT_shader_integer_mix";
+  if (OldFma && !Enabled(GLSLExtension::ARB_gpu_shader5) &&
+      !Enabled(GLSLExtension::NV_gpu_shader5))
+    Diag(Loc, diag::err_glsl_extension_not_requested)
+        << "fma" << "GL_ARB_gpu_shader5 or GL_NV_gpu_shader5";
+
+  // The first argument of the interpolate functions is an input, or what is
+  // reached through one.
+  if (Name.starts_with("interpolateAt") && !Args.empty()) {
+    const Expr *E = Args[0];
+    while (true) {
+      E = E->IgnoreParenCasts();
+      if (const auto *M = dyn_cast<MemberExpr>(E)) {
+        E = M->getBase();
+        continue;
+      }
+      if (const auto *S = dyn_cast<ArraySubscriptExpr>(E)) {
+        E = S->getBase();
+        continue;
+      }
+      if (const auto *W = dyn_cast<ExtVectorElementExpr>(E)) {
+        E = W->getBase();
+        continue;
+      }
+      break;
+    }
+    const auto *Ref = dyn_cast<DeclRefExpr>(E);
+    const auto *V = Ref ? dyn_cast<VarDecl>(Ref->getDecl()) : nullptr;
+    const auto *Storage = V ? V->getAttr<GLSLStorageAttr>() : nullptr;
+    bool Interpolant =
+        V && ((Storage && Storage->isIn()) ||
+              SemaRef.getSourceManager().isInSystemHeader(V->getLocation()));
+    if (!Interpolant)
+      Diag(Args[0]->getBeginLoc(), diag::err_glsl_interpolant) << Name;
+  }
+
+  // The texel offset of the texture functions is the last argument that is a
+  // vector of integers, or an array of them: a constant in the range the
+  // implementation has, unless the extension lets it be one of the run time.
+  bool OfOffsets = Name == "textureGatherOffsets";
+  if (Name != "textureOffset" && Name != "texelFetchOffset" &&
+      Name != "textureGatherOffset" && !OfOffsets)
+    return false;
+  auto IsOffset = [](QualType T) {
+    T = T->getCanonicalTypeUnqualified();
+    if (const auto *A = T->getAsArrayTypeUnsafe())
+      T = A->getElementType();
+    const auto *V = T->getAs<VectorType>();
+    return V && V->getElementType()->isIntegerType();
+  };
+  const Expr *Offset = nullptr;
+  for (const Expr *A : Args)
+    if (IsOffset(A->getType()))
+      Offset = A;
+  if (!Offset)
+    return false;
+  // The offsets are a constant, or the const array that names them, whose
+  // initializer is their value.
+  Expr::EvalResult Result;
+  const APValue *OfVariable = nullptr;
+  if (const auto *Ref = dyn_cast<DeclRefExpr>(Offset->IgnoreParenCasts()))
+    if (const auto *V = dyn_cast<VarDecl>(Ref->getDecl());
+        V && V->getType().isConstQualified())
+      OfVariable = V->evaluateValue();
+  bool Constant =
+      !Offset->isTypeDependent() &&
+      (OfVariable || (Offset->EvaluateAsConstantExpr(Result, Context) &&
+                      (Result.Val.isVector() || Result.Val.isArray())));
+  if (SemaRef.getPreprocessor().isGLSLExtensionEnabled(
+          GLSLExtension::EXT_texture_offset_non_const))
+    return false;
+  if (!Constant)
+    Diag(Offset->getBeginLoc(), diag::err_glsl_texel_offset_constant)
+        << OfOffsets;
+  else if (!texelOffsetsInRange(OfVariable ? *OfVariable : Result.Val))
+    Diag(Offset->getBeginLoc(), diag::err_glsl_texel_offset_range);
+  return false;
+}
+
+// Whether the expression \p Item stands for a value of \p T, an array, a
+// vector, a matrix or a structure: the same type, or a vector or a matrix of
+// the same shape whose components convert.
+bool itemFitsType(ASTContext &Context, const Expr *Item, QualType T) {
+  QualType From = Item->getType().getUnqualifiedType();
+  T = T.getUnqualifiedType();
+  if (Context.hasSameUnqualifiedType(From, T))
+    return true;
+  if (!isVectorOrMatrix(T) || !isVectorOrMatrix(From) || !sameShape(From, T))
+    return false;
+  return convertsTo(rankOf(elementsAre(From)), rankOf(elementsAre(T)));
+}
+
+// The components of \p Item, read, in the order of the vector: a scalar as it
+// is, a vector one per element.
+void appendComponents(Sema &S, Expr *Item, SmallVectorImpl<Expr *> &To) {
+  const auto *V = Item->getType()->getAs<VectorType>();
+  if (!V || V->getNumElements() == 1) {
+    To.push_back(Item);
+    return;
+  }
+  if (!Item->isPRValue())
+    Item = S.ImpCastExprToType(Item, Item->getType(), CK_LValueToRValue,
+                               VK_PRValue)
+               .get();
+  static constexpr StringRef Names = "xyzw";
+  ASTContext &Context = S.Context;
+  for (unsigned I = 0, N = V->getNumElements(); I != N && I != 4; ++I)
+    To.push_back(new (Context) ExtVectorElementExpr(
+        V->getElementType(), VK_PRValue, Item,
+        *S.getPreprocessor().getIdentifierInfo(Names.substr(I, 1)),
+        Item->getBeginLoc()));
+}
+
+bool SemaGLSL::checkInitList(QualType T, const InitListExpr *List,
+                             unsigned Param, bool Const, InitListExpr *&Read) {
+  ASTContext &Context = SemaRef.Context;
+  Read = nullptr;
+  unsigned Count = List->getNumInits();
+  SourceLocation LBrace = List->getLBraceLoc();
+  if (Count == 0) {
+    Diag(LBrace, diag::err_glsl_empty_initializer);
+    return true;
+  }
+  // What is said where the count is wrong: of the item of the list around it,
+  // of what is const, or of the initializer itself.
+  auto WrongCount = [&](QualType Written, QualType Wanted) {
+    // The types are said by name, in quotes as the reference compiler has
+    // them, and not as clang prints a type.
+    std::string From = "'" + Written.getAsString() + "'";
+    std::string To = "'" + Wanted.getUnqualifiedType().getAsString() + "'";
+    if (Param)
+      Diag(LBrace, diag::err_glsl_ctor_argument) << Param << From << To;
+    else if (Const)
+      Diag(LBrace, diag::err_glsl_const_initializer);
+    else
+      Diag(LBrace, diag::err_glsl_cannot_convert) << "=" << From << To;
+  };
+
+  // One item per element or per member: a list where the type has them in
+  // turn, or an expression that is of the type. Where a list around the items
+  // reads another way, the list is built again with what was read.
+  auto CheckItems = [&](ArrayRef<QualType> Types) {
+    bool Bad = false, Changed = false;
+    SmallVector<Expr *, 8> Items;
+    for (unsigned I = 0; I != Count; ++I) {
+      const Expr *Item = List->getInit(I);
+      if (auto *Inner = dyn_cast<InitListExpr>(Item->IgnoreParenCasts());
+          Inner && isWrittenList(Inner)) {
+        InitListExpr *ReadIn = nullptr;
+        if (I < Types.size())
+          Bad = checkInitList(Types[I], Inner, I + 1, false, ReadIn) || Bad;
+        Changed = Changed || ReadIn != nullptr;
+        Items.push_back(ReadIn ? ReadIn : const_cast<Expr *>(Item));
+        continue;
+      }
+      if (I < Types.size()) {
+        QualType Element = Types[I];
+        if (Element->isArrayType() || isVectorOrMatrix(Element) ||
+            Element->getAsRecordDecl())
+          if (!itemFitsType(Context, Item, Element)) {
+            Diag(Item->getBeginLoc(), diag::err_glsl_ctor_argument)
+                << (I + 1) << Item->getType() << Element.getUnqualifiedType()
+                << Item->getSourceRange();
+            Bad = true;
+          }
+      }
+      Items.push_back(const_cast<Expr *>(Item));
+    }
+    if (Changed) {
+      Read = new (Context)
+          InitListExpr(Context, LBrace, Items, List->getRBraceLoc(), false);
+      Read->setType(Context.VoidTy);
+    }
+    return Bad;
+  };
+
+  // An array has an item per element; one without a size takes it from them.
+  if (T->isArrayType()) {
+    QualType Element = Context.getAsArrayType(T)->getElementType();
+    SmallVector<QualType, 8> Types(Count, Element);
+    bool Bad = CheckItems(Types);
+    const auto *Array = Context.getAsConstantArrayType(T);
+    if (!Bad && Array && Count != Array->getSize().getZExtValue()) {
+      WrongCount(Context.getConstantArrayType(
+                     Element, llvm::APInt(32, Count), Array->getSizeExpr(),
+                     Array->getSizeModifier(),
+                     Array->getIndexTypeCVRQualifiers()),
+                 T);
+      Bad = true;
+    }
+    return Bad;
+  }
+
+  // A structure has an item per member.
+  if (const auto *Record = T->getAsRecordDecl()) {
+    if (!Record->isCompleteDefinition() || isOpaqueType(T))
+      return false;
+    SmallVector<QualType, 8> Types;
+    for (const FieldDecl *F : Record->fields())
+      Types.push_back(F->getType());
+    bool Bad = CheckItems(Types);
+    if (!Bad && Count != Types.size()) {
+      Diag(LBrace, diag::err_glsl_struct_members);
+      Bad = true;
+    }
+    return Bad;
+  }
+
+  // The scalar an item gives, where it gives one: a scalar, or a list of one.
+  auto ComponentOf = [this](const Expr *Item) -> const Expr * {
+    Item = Item->IgnoreParenCasts();
+    if (const auto *Inner = dyn_cast<InitListExpr>(Item)) {
+      if (Inner->getNumInits() != 1 || !isWrittenList(Inner))
+        return nullptr;
+      Item = Inner->getInit(0)->IgnoreParenCasts();
+    }
+    return Item->getType()->isScalarType() ? Item : nullptr;
+  };
+
+  // A vector is filled exactly, by scalars.
+  if (const auto *V = T->getAs<VectorType>()) {
+    unsigned Total = 0;
+    for (unsigned I = 0; I != Count; ++I)
+      Total += ComponentOf(List->getInit(I)) != nullptr;
+    if (Total != Count || Total != V->getNumElements()) {
+      Diag(LBrace, diag::err_glsl_vector_size) << T.getAsString();
+      return true;
+    }
+    return false;
+  }
+
+  // A matrix has an item per column: a list of as many scalars as there are
+  // rows, or a vector of as many, or a scalar that is each of them. clang
+  // reads the columns as one list. The typedef names a matrix as GLSL does,
+  // by its columns and its rows, which are the rows and the columns of clang.
+  if (const auto *M = T->getAs<ConstantMatrixType>()) {
+    unsigned Columns = M->getNumRows(), Rows = M->getNumColumns();
+    SmallVector<Expr *, 8> Flattened;
+    bool Bad = false;
+    for (unsigned I = 0, N = std::min(Count, Columns); I != N; ++I) {
+      const Expr *Item = List->getInit(I)->IgnoreParenCasts();
+      if (const auto *Inner = dyn_cast<InitListExpr>(Item);
+          Inner && isWrittenList(Inner)) {
+        bool Fits = Inner->getNumInits() == Rows;
+        for (unsigned J = 0, K = Inner->getNumInits(); J != K; ++J) {
+          const Expr *Component = ComponentOf(Inner->getInit(J));
+          Fits = Fits && Component != nullptr;
+          if (Component)
+            Flattened.push_back(const_cast<Expr *>(Component));
+        }
+        if (!Fits) {
+          Diag(Inner->getLBraceLoc(), diag::err_glsl_vector_size)
+              << T.getAsString();
+          Bad = true;
+        }
+        continue;
+      }
+      const auto *V = Item->getType()->getAs<VectorType>();
+      if (V && V->getNumElements() == Rows) {
+        appendComponents(SemaRef, const_cast<Expr *>(Item), Flattened);
+        continue;
+      }
+      if (Item->getType()->isScalarType()) {
+        // The scalar for each of the rows; the copies are their own nodes.
+        Flattened.push_back(const_cast<Expr *>(Item));
+        for (unsigned R = 1; R != Rows; ++R)
+          Flattened.push_back(
+              new (Context) ParenExpr(Item->getBeginLoc(), Item->getBeginLoc(),
+                                      const_cast<Expr *>(Item)));
+        continue;
+      }
+      Bad = true;
+    }
+    if (Bad || Count != Columns) {
+      if (Count != Columns)
+        Diag(LBrace, diag::err_glsl_matrix_columns) << T.getAsString();
+      return true;
+    }
+    Read = new (Context)
+        InitListExpr(Context, LBrace, Flattened, List->getRBraceLoc(), false);
+    Read->setType(Context.VoidTy);
+    return false;
+  }
+
+  // Nothing else takes a list.
+  Diag(LBrace, diag::err_glsl_unexpected_list) << T.getUnqualifiedType();
+  return true;
+}
+
+void SemaGLSL::noteBlockInstance(const VarDecl *V, const RecordDecl *Block,
+                                 SourceLocation Declaration) {
+  LastBlockInstance = V;
+  InstancesOfLastBlock =
+      LastBlockOfInstance == Block && DeclarationOfLastBlock == Declaration
+          ? InstancesOfLastBlock + 1
+          : 1;
+  LastBlockOfInstance = Block;
+  DeclarationOfLastBlock = Declaration;
+}
+
+bool SemaGLSL::isWrittenList(const InitListExpr *List) const {
+  SourceLocation Brace = List->getLBraceLoc();
+  if (Brace.isInvalid() || !Brace.isFileID())
+    return false;
+  const char *Text = SemaRef.getSourceManager().getCharacterData(Brace);
+  return Text && *Text == '{';
+}
+
+Expr *SemaGLSL::checkInitializer(const VarDecl *V, Expr *Init) {
+  SourceManager &SM = SemaRef.getSourceManager();
+  if (SM.isInSystemHeader(V->getLocation()))
+    return Init;
+  QualType T = V->getType();
+  // The instance of a block has no initializer.
+  if (const auto *Record =
+          SemaRef.Context.getBaseElementType(T)->getAsRecordDecl())
+    if (Record->getAttr<GLSLStorageAttr>() && !isReferenceBlock(Record)) {
+      Diag(Init->getBeginLoc(), diag::err_glsl_syntax_equal);
+      return Init;
+    }
+  const auto *List = dyn_cast<InitListExpr>(Init->IgnoreParenCasts());
+  if (!List || !isWrittenList(List))
+    return Init;
+  InitListExpr *Read = nullptr;
+  checkInitList(T, List, 0, T.isConstQualified(), Read);
+  return Read ? Read : Init;
+}
+
+void SemaGLSL::checkFunctionDeclarator(Sema &S, FunctionDecl *FD) {
+  if (S.getSourceManager().isInSystemHeader(FD->getLocation()))
+    return;
+  // A structure of GLSL has no member functions, and no constructor of its
+  // own: it is made by the rule of its members.
+  if (FD->getDeclContext()->isRecord() && !FD->isImplicit())
+    Diag(FD->getLocation(), diag::err_glsl_structure_member_function)
+        << FD->getDeclName();
+  // No sampler or image comes back from a function.
+  if (isOpaqueType(FD->getReturnType()) && !FD->isImplicit())
+    Diag(FD->getBeginLoc(), diag::err_glsl_opaque_return);
+  // `main` is the entry point: it takes nothing and returns nothing.
+  if (!FD->getDeclContext()->isTranslationUnit() || FD->getName() != "main")
+    return;
+  if (FD->getNumParams() != 0)
+    Diag(FD->getLocation(), diag::err_glsl_main_parameters);
+  QualType R = FD->getReturnType();
+  if (!R->isVoidType())
+    Diag(FD->getBeginLoc(), diag::err_glsl_main_returns) << R;
+}
+
+void SemaGLSL::checkFunctionBody(Sema &S, FunctionDecl *FD, Stmt *Body) {
+  SourceManager &SM = S.getSourceManager();
+  if (SM.isInSystemHeader(FD->getLocation()))
+    return;
+  // A function has not the name of a built-in with parameters of the same
+  // types: clang reads that as the built-in declared again, whose first
+  // declaration is the built-in header's.
+  if (const FunctionDecl *First = FD->getFirstDecl();
+      First != FD && FD->getNumParams() != 0 &&
+      SM.isInSystemHeader(First->getLocation())) {
+    // The precision written on the first parameter, or the one its type has
+    // where none is.
+    StringRef Precision = "highp";
+    if (const auto *A = FD->getParamDecl(0)->getAttr<GLSLPrecisionAttr>())
+      Precision = A->isLowp() ? "lowp" : A->isMediump() ? "mediump" : "highp";
+    Diag(FD->getLocation(), diag::err_glsl_overload_precision)
+        << Precision << 1;
+  }
+
+  // What a body does that is looked for: it returns a value, and it calls the
+  // functions of the shader.
+  auto Walk = [&](Stmt *Root, SmallVectorImpl<const FunctionDecl *> &Callees) {
+    bool Returns = false;
+    SmallVector<Stmt *, 32> Stack;
+    Stack.push_back(Root);
+    while (!Stack.empty()) {
+      Stmt *X = Stack.pop_back_val();
+      if (!X)
+        continue;
+      if (const auto *R = dyn_cast<ReturnStmt>(X))
+        Returns |= R->getRetValue() != nullptr;
+      if (const auto *Call = dyn_cast<CallExpr>(X))
+        if (const auto *Callee = Call->getDirectCallee())
+          if (!SM.isInSystemHeader(Callee->getLocation()))
+            Callees.push_back(Callee);
+      for (Stmt *C : X->children())
+        Stack.push_back(C);
+    }
+    return Returns;
+  };
+
+  // One that is not void returns a value somewhere in its body.
+  SmallVector<const FunctionDecl *, 8> Callees;
+  bool Returns = Walk(Body, Callees);
+  if (!FD->getReturnType()->isVoidType() && !Returns)
+    Diag(FD->getLocation(), diag::err_glsl_function_no_return)
+        << FD->getDeclName();
+
+  // And one that reaches itself by its calls, through the functions defined
+  // before it, recurses: a shader has no stack.
+  llvm::SmallPtrSet<const FunctionDecl *, 16> Visited;
+  while (!Callees.empty()) {
+    const FunctionDecl *F = Callees.pop_back_val();
+    if (F->getCanonicalDecl() == FD->getCanonicalDecl()) {
+      Diag(FD->getLocation(), diag::err_glsl_recursion) << FD->getDeclName();
+      break;
+    }
+    if (!F->hasBody() || !Visited.insert(F).second)
+      continue;
+    Walk(F->getBody(), Callees);
   }
 }

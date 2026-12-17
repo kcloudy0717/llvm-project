@@ -35,6 +35,7 @@
 #include "clang/Sema/ScopeInfo.h"
 #include "clang/Sema/SemaBPF.h"
 #include "clang/Sema/SemaCUDA.h"
+#include "clang/Sema/SemaGLSL.h"
 #include "clang/Sema/SemaHLSL.h"
 #include "clang/Sema/SemaMetal.h"
 #include "clang/Sema/SemaObjC.h"
@@ -660,6 +661,10 @@ Sema::ActOnLabelStmt(SourceLocation IdentLoc, LabelDecl *TheDecl,
   // Metal has no labeled statements, and names the one of a template there.
   if (getLangOpts().Metal && !inTemplateInstantiation())
     Diag(ColonLoc, diag::err_metal_unsupported_plural) << "labeled statements";
+
+  // GLSL has no labels: the name is one that was never declared.
+  if (getLangOpts().GLSL)
+    Diag(IdentLoc, diag::err_glsl_undeclared) << TheDecl->getDeclName();
 
   // If the label was multiply defined, reject it now.
   if (TheDecl->getStmt()) {
@@ -1679,8 +1684,9 @@ Sema::ActOnFinishSwitchStmt(SourceLocation SwitchLoc, Stmt *Switch,
     }
 
     // Complain if we have a constant condition and we didn't find a match.
+    // GLSL says nothing of it, as its reference compiler says nothing.
     if (!CaseListIsErroneous && !CaseListIsIncomplete &&
-        ShouldCheckConstantCond) {
+        ShouldCheckConstantCond && !getLangOpts().GLSL) {
       // TODO: it would be nice if we printed enums as enums, chars as
       // chars, etc.
       Diag(CondExpr->getExprLoc(), diag::warn_missing_case_for_condition)
@@ -4093,6 +4099,13 @@ Sema::ActOnReturnStmt(SourceLocation ReturnLoc, Expr *RetValExp,
   ExprResult RetVal = RetValExp;
   if (RetVal.isInvalid())
     return StmtError();
+
+  // GLSL: a braced list follows `=` in a declaration alone.
+  if (getLangOpts().GLSL && RetVal.get())
+    if (const auto *List =
+            dyn_cast<InitListExpr>(RetVal.get()->IgnoreParenCasts()))
+      if (GLSL().isWrittenList(List))
+        Diag(List->getLBraceLoc(), diag::err_glsl_syntax_brace) << 0 << "";
 
   if (getCurScope()->isInOpenACCComputeConstructScope())
     return StmtError(

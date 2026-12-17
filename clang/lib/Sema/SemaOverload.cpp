@@ -15448,6 +15448,16 @@ ExprResult Sema::CreateOverloadedBinOp(SourceLocation OpLoc,
   Expr *Args[2] = { LHS, RHS };
   LHS=RHS=nullptr; // Please use only Args instead of LHS/RHS couple
 
+  // GLSL: what is assigned is written, and a sampler never is, in whichever
+  // of clang's paths the assignment is built; an implicit member function
+  // copies what a structure of the built-in library has.
+  if (getLangOpts().GLSL && !DefaultedFn && Opc == BO_Assign) {
+    const auto *Own = dyn_cast<CXXMethodDecl>(CurContext);
+    if (!Own || !Own->isImplicit())
+      if (GLSL().checkLValue(Args[0], "assign"))
+        return ExprError();
+  }
+
   if (!getLangOpts().CPlusPlus20)
     AllowRewrittenCandidates = false;
 

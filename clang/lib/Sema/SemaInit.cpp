@@ -1270,6 +1270,11 @@ static void warnBracedScalarInit(Sema &S, const InitializedEntity &Entity,
   if (S.inTemplateInstantiation())
     return;
 
+  // GLSL: a list of one scalar is one component of a vector's list, written
+  // as it is.
+  if (S.getLangOpts().GLSL)
+    return;
+
   unsigned DiagID = 0;
 
   switch (Entity.getKind()) {
@@ -8066,6 +8071,9 @@ ExprResult InitializationSequence::Perform(Sema &S,
           << VD
           << FixItHint::CreateInsertion(ZeroInitializationFixitLoc,
                                         ZeroInitializationFixit);
+    } else if (S.getLangOpts().GLSL) {
+      // In GLSL a const is initialized, as the reference compiler says.
+      S.Diag(VD->getLocation(), diag::err_glsl_const_init) << VD->getDeclName();
     } else {
       unsigned DiagID = diag::err_default_init_const;
       if (S.getLangOpts().MSVCCompat && D && D->hasAttr<SelectAnyAttr>())
@@ -9608,6 +9616,11 @@ bool InitializationSequence::Diagnose(Sema &S,
                VD && VD->isConstexpr()) {
       S.Diag(Kind.getLocation(), diag::err_constexpr_var_requires_const_init)
           << VD;
+    } else if (S.getLangOpts().GLSL &&
+               isa_and_nonnull<VarDecl>(Entity.getDecl())) {
+      // In GLSL a const is initialized, as the reference compiler says.
+      S.Diag(Entity.getDecl()->getLocation(), diag::err_glsl_const_init)
+          << cast<VarDecl>(Entity.getDecl())->getDeclName();
     } else {
       S.Diag(Kind.getLocation(), diag::err_default_init_const)
           << DestType << DestType->isRecordType();

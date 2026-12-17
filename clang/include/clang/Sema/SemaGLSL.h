@@ -19,11 +19,16 @@
 #include "clang/Sema/Ownership.h"
 #include "clang/Sema/SemaBase.h"
 #include "llvm/ADT/ArrayRef.h"
+#include <initializer_list>
 #include <optional>
 
 namespace clang {
 class DeclSpec;
+enum class GLSLExtension : unsigned;
+class Decl;
+class FunctionDecl;
 class Scope;
+class Stmt;
 class Expr;
 class IdentifierLoc;
 class ParsedAttr;
@@ -96,6 +101,34 @@ public:
   /// so then.
   bool checkInOutArgument(Expr *Arg, ParmVarDecl *Param);
 
+  /// Whether \p E cannot be written, which is said then with \p Op, the word
+  /// of the operation: it is an input, a uniform, a const, or no l-value at
+  /// all, as the reference compiler says of it.
+  bool checkLValue(Expr *E, StringRef Op);
+
+  /// Whether the memory qualifiers of the argument \p Arg are not kept by the
+  /// parameter \p Param it is passed to at \p Loc, which is said then.
+  bool checkMemoryQualifiers(Expr *Arg, ParmVarDecl *Param, SourceLocation Loc);
+
+  /// What the built-in function \p F takes as its arguments \p Args: the
+  /// interpolant of the interpolate functions, and the constant texel offsets
+  /// of the texture functions. Said where one is not what it takes.
+  bool checkBuiltinCall(FunctionDecl *F, ArrayRef<Expr *> Args,
+                        SourceLocation Loc);
+
+  /// The initializer \p Init of the variable \p V as GLSL has it: a braced
+  /// list gives one item per element or per member where there are any, as
+  /// many as there are, and a matrix its columns, which clang reads as one
+  /// list of scalars, which is what comes back then. What is not one is said.
+  Expr *checkInitializer(const VarDecl *V, Expr *Init);
+
+  /// Whether the list \p List is one the shader writes, with braces: a
+  /// constructor of GLSL makes a list of its own for what it builds, which is
+  /// written with parentheses.
+  bool isWrittenList(const InitListExpr *List) const;
+
+  /// Whether the memory qualifiers of the argument \p Arg are not kept by the
+
   /// The swizzle \p Member of a vector \p Base at \p OpLoc (5.5): `v.x` is an
   /// element and `v.xy` a vector; of a scalar, `s.x` is the scalar and
   /// `s.xxxx` a vector of it. Or no result when the base is a structure; a
@@ -113,6 +146,41 @@ public:
   /// Whether \p D is of an extension the shader did not ask for with
   /// #extension, which is said at \p Loc then.
   bool checkExtension(Sema &S, NamedDecl *D, SourceLocation Loc);
+
+  /// What the qualifiers of GLSL are written on, once they all are on the
+  /// declaration \p D: a variable, a parameter, the return type of a function
+  /// or a member. What is wrong there is said, as the reference compiler says
+  /// it: in a nested scope, on a parameter, of the wrong type.
+  void checkQualifiers(Scope *S, Decl *D);
+
+  /// The interface block \p Block: its qualifiers, its name and its members.
+  void checkBlock(Scope *S, RecordDecl *Block);
+
+  /// The identifiers of the layout written on \p D: one the language has
+  /// not, one that takes no value, and one of another stage.
+  void checkLayout(const Decl *D);
+
+  /// The type of `precision highp T;` at \p Loc: float, int, uint or an
+  /// opaque type, or said that it is none of them.
+  void checkPrecisionType(DeclSpec &DS, SourceLocation Loc);
+
+  /// The function \p FD at its declaration: `main` takes nothing and returns
+  /// nothing, and its return type carries no qualifier.
+  void checkFunctionDeclarator(Sema &S, FunctionDecl *FD);
+
+  /// The function \p FD with the body \p Body: one that is not void returns a
+  /// value somewhere, and none calls itself.
+  void checkFunctionBody(Sema &S, FunctionDecl *FD, Stmt *Body);
+
+  /// The shader at its end \p S: the structure declared and never defined,
+  /// and what its stage has to say of its layout.
+  void checkTranslationUnit(Sema &S);
+
+  /// The literal written at \p Loc is of one of \p Extensions, which is
+  /// asked for then, as glslang asks: \p What names the literal.
+  void checkLiteralExtension(Sema &S, SourceLocation Loc,
+                             std::initializer_list<StringRef> What,
+                             std::initializer_list<GLSLExtension> Extensions);
 
   /// The identifier of a qualifier of `layout(...)`, which names no variable.
   Expr *ActOnLayoutIdentifier(Scope *S, IdentifierInfo *Name,
@@ -147,9 +215,41 @@ public:
   /// members are reached without one, as the members of an anonymous union
   /// are.
   void ActOnBlockWithoutInstance(Scope *S, RecordDecl *Block,
-                                 SourceLocation Loc);
+                                 SourceLocation Loc,
+                                 const ParsedAttributesView &Qualifiers);
+
+  /// What is written at \p Loc on a built-in block that a shader declares
+  /// again: the instance it keeps is the built-in's, so its checks are made
+  /// here.
+  void checkRedeclaredBlock(SourceLocation Loc,
+                            const ParsedAttributesView &Qualifiers);
+
+  /// The variable \p V, made in the declaration that starts at \p
+  /// Declaration, where the block \p Block is its declaration specifier: an
+  /// instance of the block.
+  void noteBlockInstance(const VarDecl *V, const RecordDecl *Block,
+                         SourceLocation Declaration);
 
 private:
+  // The braced list \p List, which initializes \p T: the item \p Param of the
+  // list around it (0 for none), and whether what it initializes is \p Const.
+  // Where a matrix is given its columns, the list of clang is built: it is
+  // \p Read then, and nothing where the list is read as it is written.
+  bool checkInitList(QualType T, const InitListExpr *List, unsigned Param,
+                     bool Const, InitListExpr *&Read);
+
+  // The instance made last of a block, the block of it, the declaration it
+  // was made in, and how many that declaration made: a block has one.
+  const VarDecl *LastBlockInstance = nullptr;
+  const RecordDecl *LastBlockOfInstance = nullptr;
+  SourceLocation DeclarationOfLastBlock;
+  unsigned InstancesOfLastBlock = 0;
+  // What the layout of the shader said: that its invocations are grouped for
+  // the derivatives, and how many vertices a tessellation control shader
+  // writes.
+  bool DerivativeGroupLayout = false;
+  unsigned Vertices = 0;
+
   ExprResult ActOnArrayConstructor(TypeSourceInfo *TInfo,
                                    SourceLocation LParenLoc,
                                    MultiExprArg Elements,

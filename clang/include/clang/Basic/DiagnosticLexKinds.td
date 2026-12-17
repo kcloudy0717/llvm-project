@@ -835,6 +835,9 @@ def err_pp_glsl_version_profile_before_150 : Error<
   "'#version' : versions before 150 do not allow a profile">;
 def err_pp_glsl_version_compatibility : Error<
   "#version: compilation for Vulkan does not support the compatibility profile">;
+def err_pp_glsl_compute_version : Error<
+    "compute shaders require es profile with version 310 or above, or non-es "
+    "profile with version 420 or above">;
 def err_pp_glsl_version_not_first : Error<
   "'#version' : must occur first in shader">;
 def err_pp_glsl_version_mismatch : Error<

@@ -5338,6 +5338,14 @@ private:
   /// Whether \p Kind is the keyword of a type qualifier of GLSL.
   static bool isGLSLQualifier(tok::TokenKind Kind);
 
+  /// Whether \p Tok is a keyword of C or C++ that GLSL reserves, written in a
+  /// shader and not in a built-in header.
+  bool isGLSLReservedWord(const Token &Tok);
+
+  /// A declaration that starts with a reserved word of GLSL's: the word is
+  /// said, and the declaration is skipped. Nothing comes back.
+  DeclGroupPtrTy SkipGLSLReservedDeclaration();
+
   /// The qualifier the current token is: `uniform`, `flat`, `highp`,
   /// `subroutine`, .... Consumes the token. `subroutine` and `layout` take what
   /// follows in parentheses.

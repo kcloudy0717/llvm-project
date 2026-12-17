@@ -2596,9 +2596,13 @@ Decl *Parser::ParseDeclarationAfterDeclaratorAndAttributes(
   else if (getLangOpts().CPlusPlus && Tok.is(tok::l_paren))
     TheInitKind = InitKind::CXXDirect;
   else if (getLangOpts().CPlusPlus11 && Tok.is(tok::l_brace) &&
-           (!CurParsedObjCImpl || !D.isFunctionDeclarator()))
+           (!CurParsedObjCImpl || !D.isFunctionDeclarator())) {
+    // GLSL: a braced list follows `=` alone.
+    if (getLangOpts().GLSL)
+      Diag(Tok.getLocation(), diag::err_glsl_syntax_brace)
+          << 1 << "COMMA or SEMICOLON";
     TheInitKind = InitKind::CXXBraced;
-  else
+  } else
     TheInitKind = InitKind::Uninitialized;
   if (TheInitKind != InitKind::Uninitialized)
     D.setHasInitializer();
@@ -3489,6 +3493,34 @@ void Parser::ParseDeclarationSpecifiers(
         DS.getStorageClassSpec() == clang::DeclSpec::SCS_typedef &&
         !DS.hasTypeSpecifier() && GetLookAheadToken(1).is(tok::less))
       Tok.setKind(tok::identifier);
+
+    // GLSL reserves the keywords of C and C++ that it has not. One written
+    // as a declaration specifier is said, and read as if nothing was there.
+    if (getLangOpts().GLSL && isGLSLReservedWord(Tok)) {
+      Diag(Tok, diag::err_glsl_reserved_word)
+          << Tok.getIdentifierInfo()->getName();
+      switch (Tok.getKind()) {
+      // A storage of C++: read as if nothing was written.
+      case tok::kw_typedef:
+      case tok::kw_static:
+      case tok::kw_extern:
+      case tok::kw_register:
+      case tok::kw_mutable:
+      case tok::kw_thread_local:
+      case tok::kw_constexpr:
+      case tok::kw_inline:
+      case tok::kw_friend:
+      case tok::kw_consteval:
+      case tok::kw_constinit:
+        ConsumeToken();
+        continue;
+      // A type of C++: the declaration says nothing more, and is not one.
+      default:
+        DS.SetTypeSpecError();
+        ConsumeToken();
+        continue;
+      }
+    }
 
     SourceLocation Loc = Tok.getLocation();
 
@@ -4782,6 +4814,9 @@ void Parser::ParseDeclarationSpecifiers(
     // GLSL: the type qualifiers that are its tokens alone are attributes of
     // the declaration. NOTE: ParseGLSLQualifiers will consume the qualifier.
     case tok::kw_layout:
+      // GLSL: the layout qualifier is written before the type.
+      if (DS.hasTypeSpecifier())
+        Diag(Tok.getLocation(), diag::err_glsl_syntax_layout);
       ParseGLSLLayoutQualifier(DS.getAttributes());
       continue;
     case tok::kw_uniform:
@@ -6928,6 +6963,14 @@ static SourceLocation getMissingDeclaratorIdLoc(Declarator &D,
 
 void Parser::ParseDirectDeclarator(Declarator &D) {
   DeclaratorScopeObj DeclScopeObj(*this, D.getCXXScopeSpec());
+
+  // GLSL reserves the keywords of C and C++ that it has not: one written
+  // where a name is, is said and read as the name, so that one error is all.
+  if (isGLSLReservedWord(Tok)) {
+    Diag(Tok, diag::err_glsl_reserved_word)
+        << Tok.getIdentifierInfo()->getName();
+    Tok.setKind(tok::identifier);
+  }
 
   if (getLangOpts().CPlusPlus && D.mayHaveIdentifier()) {
     // This might be a C++17 structured binding.

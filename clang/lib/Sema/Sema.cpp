@@ -1310,6 +1310,10 @@ void Sema::ActOnEndOfTranslationUnit() {
   if (PP.isCodeCompletionEnabled())
     return;
 
+  // GLSL says at the end of the shader what is of its whole.
+  if (getLangOpts().GLSL)
+    GLSL().checkTranslationUnit(*this);
+
   // Complete translation units and modules define vtables and perform implicit
   // instantiations. PCH files do not.
   if (TUKind != TU_Prefix) {

@@ -151,8 +151,8 @@ in vec3 gl_TessCoord;
 #endif
 
 #if defined(GL_VERTEX_SHADER) && ((!defined(GL_es_profile)) && (__VERSION__ <= 140))
-in float gl_PointSize;
-in vec4 gl_Position;
+out float gl_PointSize;
+out vec4 gl_Position;
 smooth out float[] gl_ClipDistance;
 #endif
 
@@ -197,6 +197,7 @@ smooth in vec2 gl_SamplePosition __attribute__((annotate("glsl-extension:GL_ARB_
 
 #if defined(GL_FRAGMENT_SHADER) && ((!defined(GL_es_profile)) && (__VERSION__ <= 410))
 layout(location=0) out vec4 gl_FragColor;
+layout(location = 0) out vec4 gl_FragData[gl_MaxDrawBuffers];
 #endif
 
 #if defined(GL_FRAGMENT_SHADER) && ((!defined(GL_es_profile)) && (__VERSION__ >= 150))

@@ -5503,10 +5503,11 @@ Decl *Sema::ParsedFreeStandingDeclSpec(Scope *S, AccessSpecifier AS,
     if (Tag) {
       if (!Tag->isInvalidDecl())
         GLSL().ActOnBlockWithoutInstance(S, cast<RecordDecl>(Tag),
-                                         DS.getBeginLoc());
+                                         DS.getBeginLoc(), DS.getAttributes());
     } else {
       Decl *D = EmptyDecl::Create(Context, CurContext, DS.getBeginLoc());
       ProcessDeclAttributeList(S, D, DS.getAttributes());
+      GLSL().checkLayout(D);
       CurContext->addDecl(D);
       return D;
     }
@@ -8425,6 +8426,15 @@ NamedDecl *Sema::ActOnVariableDeclarator(
     }
   }
 
+  // GLSL: the instance of an interface block is of the block its
+  // declaration specifiers made.
+  if (getLangOpts().GLSL &&
+      D.getDeclSpec().getTypeSpecType() == DeclSpec::TST_struct)
+    if (const auto *Block =
+            dyn_cast<RecordDecl>(D.getDeclSpec().getRepAsDecl()))
+      if (Block->getAttr<GLSLStorageAttr>())
+        GLSL().noteBlockInstance(NewVD, Block, D.getDeclSpec().getBeginLoc());
+
   // Handle attributes prior to checking for duplicates in MergeVarDecl
   ProcessDeclAttributes(S, NewVD, D);
 
@@ -11015,6 +11025,8 @@ Sema::ActOnFunctionDeclarator(Scope *S, Declarator &D, DeclContext *DC,
 
   // Handle attributes.
   ProcessDeclAttributes(S, NewFD, D);
+  if (getLangOpts().GLSL)
+    GLSL().checkFunctionDeclarator(*this, NewFD);
   addImplicitCallingConvAbiTag(NewFD);
   const auto *NewTVA = NewFD->getAttr<TargetVersionAttr>();
   if (Context.getTargetInfo().getTriple().isAArch64() && NewTVA &&
@@ -14273,6 +14285,20 @@ void Sema::AddInitializerToDecl(Decl *RealDecl, Expr *Init, bool DirectInit) {
   if (!RealDecl) {
     return;
   }
+
+  // GLSL: `shared` is initialized by `{}` alone.
+  if (getLangOpts().GLSL && Init)
+    if (const auto *VD = dyn_cast<VarDecl>(RealDecl))
+      if (const auto *Storage = VD->getAttr<GLSLStorageAttr>();
+          Storage && Storage->isShared())
+        if (const auto *List = dyn_cast<InitListExpr>(Init->IgnoreParenCasts());
+            !List || List->getNumInits())
+          Diag(Init->getBeginLoc(), diag::err_glsl_shared_initializer);
+  // ...and a braced list initializes as GLSL has it: a matrix by its
+  // columns, which clang reads as one list.
+  if (getLangOpts().GLSL && Init)
+    if (const auto *VD = dyn_cast<VarDecl>(RealDecl))
+      Init = GLSL().checkInitializer(VD, Init);
 
   if (auto *Method = dyn_cast<CXXMethodDecl>(RealDecl)) {
     if (!Method->isInvalidDecl()) {
@@ -17619,6 +17645,10 @@ Decl *Sema::ActOnFinishFunctionBody(Decl *dcl, Stmt *Body, bool IsInstantiation,
   if (FD && !FD->isDeleted())
     checkTypeSupport(FD->getType(), FD->getLocation(), FD);
 
+  // A function of GLSL that is not void returns a value somewhere.
+  if (getLangOpts().GLSL && FD && Body)
+    GLSL().checkFunctionBody(*this, FD, Body);
+
   return dcl;
 }
 
@@ -18419,6 +18449,13 @@ Sema::ActOnTag(Scope *S, unsigned TagSpec, TagUseKind TUK, SourceLocation KWLoc,
   OwnedDecl = false;
   TagTypeKind Kind = TypeWithKeyword::getTagTypeKindForTypeSpec(TagSpec);
   bool ScopedEnum = ScopedEnumKWLoc.isValid();
+
+  // GLSL: a structure is defined where it is declared, and is declared once.
+  if (getLangOpts().GLSL && Name && TUK == TagUseKind::Declaration &&
+      !SourceMgr.isInSystemHeader(KWLoc)) {
+    Diag(KWLoc, diag::err_glsl_structure_forward) << Name;
+    TUK = TagUseKind::Definition;
+  }
 
   // FIXME: Check member specializations more carefully.
   bool isMemberSpecialization = false;
@@ -19588,6 +19625,19 @@ void Sema::ActOnTagFinishDefinition(Scope *S, Decl *TagD,
   AdjustDeclIfTemplate(TagD);
   TagDecl *Tag = cast<TagDecl>(TagD);
   Tag->setBraceRange(BraceRange);
+
+  // GLSL: a structure has a member, and is not defined in a structure or a
+  // block.
+  if (getLangOpts().GLSL && BraceRange.isValid() &&
+      !SourceMgr.isInSystemHeader(Tag->getLocation()))
+    if (auto *RD = dyn_cast<RecordDecl>(Tag)) {
+      if (RD->field_empty())
+        Diag(BraceRange.getEnd(), diag::err_glsl_structure_empty)
+            << RD->getDeclName();
+      if (RD->getDeclContext()->isRecord())
+        Diag(Tag->getLocation(), diag::err_glsl_structure_nested_definition)
+            << RD->getDeclName();
+    }
 
   // Make sure we "complete" the definition even it is invalid.
   if (Tag->isBeingDefined()) {

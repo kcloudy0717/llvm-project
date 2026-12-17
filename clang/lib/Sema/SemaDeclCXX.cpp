@@ -353,6 +353,13 @@ Sema::ActOnParamDefaultArgument(Decl *param, SourceLocation EqualLoc,
   ParmVarDecl *Param = cast<ParmVarDecl>(param);
   UnparsedDefaultArgLocs.erase(Param);
 
+  // GLSL has default arguments for the built-ins alone.
+  if (getLangOpts().GLSL) {
+    Diag(EqualLoc, diag::err_glsl_default_argument)
+        << DefaultArg->getSourceRange();
+    return ActOnParamDefaultArgumentError(param, EqualLoc, DefaultArg);
+  }
+
   // Default arguments are only permitted in C++
   if (!getLangOpts().CPlusPlus) {
     Diag(EqualLoc, diag::err_param_default_argument)

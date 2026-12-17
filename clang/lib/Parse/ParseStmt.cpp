@@ -332,6 +332,16 @@ Retry:
     return ParseForStatement(TrailingElseLoc, PrecedingLabels);
 
   case tok::kw_goto:                // C99 6.8.6.1: goto-statement
+    // GLSL has no goto: a reserved word, and what follows it is skipped.
+    if (isGLSLReservedWord(Tok)) {
+      Diag(Tok, diag::err_glsl_reserved_word)
+          << Tok.getIdentifierInfo()->getName();
+      ConsumeToken();
+      SkipUntil(tok::semi, StopBeforeMatch);
+      Res = StmtError();
+      SemiError = "goto";
+      break;
+    }
     Res = ParseGotoStatement();
     SemiError = "goto";
     break;

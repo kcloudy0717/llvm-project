@@ -1733,6 +1733,14 @@ static ExprResult LookupMemberExpr(Sema &S, LookupResult &R,
                             HasTemplateArgs, TemplateKWLoc);
   }
 
+  // GLSL says of a member a structure has not, as the reference compiler does.
+  if (S.getLangOpts().GLSL && MemberName.isIdentifier())
+    if (const auto *Record = BaseType->getAsRecordDecl()) {
+      S.Diag(MemberLoc, diag::err_glsl_no_such_field)
+          << MemberName << Record->getDeclName();
+      return ExprError();
+    }
+
   S.Diag(OpLoc, diag::err_typecheck_member_reference_struct_union)
     << BaseType << BaseExpr.get()->getSourceRange() << MemberLoc;
 

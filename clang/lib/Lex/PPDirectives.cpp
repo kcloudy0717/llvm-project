@@ -1725,6 +1725,11 @@ void Preprocessor::HandleVersionDirective(SourceLocation Loc) {
     CheckEndOfDirective("version");
   }
 
+  // A compute shader is of 4.20, or of 3.10 on the ES profile.
+  if (LangOpts.getGLSLStage() == LangOptions::GLSL_StageCompute &&
+      !(ES ? Value >= 310 : Value >= 420))
+    Diag(Loc, diag::err_pp_glsl_compute_version);
+
   // It has to come before anything but comments and white space of the shader.
   bool First = SourceMgr.isInMainFile(Loc);
   if (First) {

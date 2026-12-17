@@ -27,6 +27,21 @@
 
 using namespace clang;
 
+bool Parser::isGLSLReservedWord(const Token &Tok) {
+  if (!getLangOpts().GLSL || Tok.isAnnotation() || !Tok.getIdentifierInfo() ||
+      Tok.is(tok::identifier) || tok::isGLSLKeyword(Tok.getKind()))
+    return false;
+  // The built-in header is written as the compiler has it.
+  return !PP.getSourceManager().isInSystemHeader(Tok.getLocation());
+}
+
+Parser::DeclGroupPtrTy Parser::SkipGLSLReservedDeclaration() {
+  Diag(Tok, diag::err_glsl_reserved_word) << Tok.getIdentifierInfo()->getName();
+  SkipUntil(tok::semi, StopBeforeMatch);
+  TryConsumeToken(tok::semi);
+  return DeclGroupPtrTy();
+}
+
 bool Parser::isGLSLQualifier(tok::TokenKind Kind) {
   switch (Kind) {
   case tok::kw_uniform:
@@ -211,6 +226,7 @@ Decl *Parser::ParseGLSLPrecisionStatement() {
   ParsedTemplateInfo TemplateInfo;
   ParseDeclarationSpecifiers(PrecisionType, TemplateInfo, AS_none,
                              DeclSpecContext::DSC_type_specifier);
+  Actions.GLSL().checkPrecisionType(PrecisionType, PrecisionLoc);
 
   ExpectAndConsumeSemi(diag::err_expected_semi_declaration);
   return Actions.GLSL().ActOnPrecisionStatement(getCurScope(), PrecisionLoc,

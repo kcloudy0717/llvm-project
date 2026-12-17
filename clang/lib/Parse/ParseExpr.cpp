@@ -602,6 +602,14 @@ ExprResult
 Parser::ParseCastExpression(CastParseKind ParseKind, bool isAddressOfOperand,
                             TypoCorrectionTypeBehavior CorrectionBehavior,
                             bool isVectorLiteral, bool *NotPrimaryExpression) {
+  // GLSL reserves the keywords of C and C++ that it has not: one written
+  // where an expression is, is said and skipped.
+  if (isGLSLReservedWord(Tok)) {
+    Diag(Tok, diag::err_glsl_reserved_word)
+        << Tok.getIdentifierInfo()->getName();
+    ConsumeToken();
+    return ExprError();
+  }
   bool NotCastExpr;
   ExprResult Res = ParseCastExpression(ParseKind, isAddressOfOperand,
                                        NotCastExpr, CorrectionBehavior,

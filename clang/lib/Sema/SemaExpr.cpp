@@ -3861,9 +3861,11 @@ static Expr *BuildFloatingLiteral(Sema &S, NumericLiteralParser &Literal,
   APFloat::opStatus result = Literal.GetFloatValue(Val, RM);
 
   // Overflow is always an error, but underflow is only an error if
-  // we underflowed to zero (APFloat reports denormals as underflow).
-  if ((result & APFloat::opOverflow) ||
-      ((result & APFloat::opUnderflow) && Val.isZero())) {
+  // we underflowed to zero (APFloat reports denormals as underflow). GLSL
+  // says nothing of either, as its reference compiler says nothing.
+  if (!S.getLangOpts().GLSL &&
+      ((result & APFloat::opOverflow) ||
+       ((result & APFloat::opUnderflow) && Val.isZero()))) {
     unsigned diagnostic;
     SmallString<20> buffer;
     if (result & APFloat::opOverflow) {
@@ -4097,9 +4099,16 @@ ExprResult Sema::ActOnNumericConstant(const Token &Tok, Scope *UDLScope) {
     else if (Literal.isLong)
       Ty = !getLangOpts().HLSL && !getLangOpts().GLSL ? Context.LongDoubleTy
                                                       : Context.DoubleTy;
-    else if (Literal.isFloat16)
+    else if (Literal.isFloat16) {
       Ty = Context.Float16Ty;
-    else if (Literal.isBFloat16)
+      if (getLangOpts().GLSL)
+        GLSL().checkLiteralExtension(
+            *this, Tok.getLocation(), {"half floating-point suffix"},
+            {GLSLExtension::EXT_shader_explicit_arithmetic_types_float16,
+             GLSLExtension::AMD_gpu_shader_half_float,
+             GLSLExtension::NV_gpu_shader5,
+             GLSLExtension::EXT_shader_explicit_arithmetic_types});
+    } else if (Literal.isBFloat16)
       Ty = Context.BFloat16Ty;
     else if (Literal.isFloat128)
       Ty = Context.Float128Ty;
@@ -6584,8 +6593,19 @@ bool Sema::GatherArgumentsForCall(SourceLocation CallLoc, FunctionDecl *FDecl,
           ProtoArgType->isBlockPointerType())
         if (auto *BE = dyn_cast<BlockExpr>(Arg->IgnoreParenNoopCasts(Context)))
           BE->getBlockDecl()->setDoesNotEscape();
-      if (getLangOpts().GLSL && Param && GLSL().checkInOutArgument(Arg, Param))
-        return true;
+      if (getLangOpts().GLSL && Param) {
+        if (GLSL().checkInOutArgument(Arg, Param))
+          return true;
+        // The built-ins take what they take: their reading and writing of an
+        // image is said of the call, not of its parameter.
+        const auto *Callee =
+            dyn_cast_if_present<FunctionDecl>(Param->getDeclContext());
+        bool BuiltIn =
+            Callee && SourceMgr.isInSystemHeader(Callee->getLocation());
+        if (!BuiltIn &&
+            GLSL().checkMemoryQualifiers(Arg, Param, Arg->getBeginLoc()))
+          return true;
+      }
 
       if ((Proto->getExtParameterInfo(i).getABI() == ParameterABI::HLSLOut ||
            Proto->getExtParameterInfo(i).getABI() == ParameterABI::HLSLInOut)) {
@@ -7067,6 +7087,13 @@ static void DiagnosedUnqualifiedCallsToStdFunctions(Sema &S,
 ExprResult Sema::ActOnCallExpr(Scope *Scope, Expr *Fn, SourceLocation LParenLoc,
                                MultiExprArg ArgExprs, SourceLocation RParenLoc,
                                Expr *ExecConfig) {
+  // GLSL: a braced list follows `=` in a declaration alone.
+  if (getLangOpts().GLSL)
+    for (Expr *Arg : ArgExprs)
+      if (const auto *List = dyn_cast<InitListExpr>(Arg->IgnoreParenCasts()))
+        if (GLSL().isWrittenList(List))
+          Diag(List->getLBraceLoc(), diag::err_glsl_syntax_brace)
+              << 1 << "RIGHT_PAREN";
   ExprResult Call =
       BuildCallExpr(Scope, Fn, LParenLoc, ArgExprs, RParenLoc, ExecConfig,
                     /*IsExecConfig=*/false, /*AllowRecovery=*/true);
@@ -7414,6 +7441,11 @@ ExprResult Sema::BuildResolvedCallExpr(Expr *Fn, NamedDecl *NDecl,
                                        bool IsExecConfig, ADLCallKind UsesADL) {
   FunctionDecl *FDecl = dyn_cast_or_null<FunctionDecl>(NDecl);
   unsigned BuiltinID = (FDecl ? FDecl->getBuiltinID() : 0);
+
+  // GLSL: what a built-in function takes as its arguments.
+  if (getLangOpts().GLSL && FDecl && !isa<CXXMethodDecl>(FDecl))
+    if (GLSL().checkBuiltinCall(FDecl, Args, RParenLoc))
+      return ExprError();
 
   auto IsSJLJ = [&] {
     switch (BuiltinID) {
@@ -16224,8 +16256,8 @@ ExprResult Sema::CreateBuiltinBinOp(SourceLocation OpLoc,
     ResultTy = GLSL().CheckBinaryOperands(Opc, LHS, RHS, OpLoc, VK, OK,
                                           CompLHSTy, CompResultTy);
     // The left operand of an assignment has to be an l-value that can be
-    // written, as everywhere. An array is one when its elements are, which
-    // the stock rule does not know.
+    // written, as everywhere, said as GLSL says it. An array is one when its
+    // elements are, which the stock rule does not know.
     if (!ResultTy.isNull() && BinaryOperator::isAssignmentOp(Opc)) {
       const auto *Swizzle =
           dyn_cast<ExtVectorElementExpr>(LHS.get()->IgnoreParens());
@@ -16240,10 +16272,10 @@ ExprResult Sema::CreateBuiltinBinOp(SourceLocation OpLoc,
                      AT->getElementType().isConstQualified();
         if (!LHS.get()->isLValue() || Const) {
           Diag(OpLoc, diag::err_glsl_lvalue_required)
-              << Const << LHS.get()->getSourceRange();
+              << "assign" << Const << LHS.get()->getSourceRange();
           ResultTy = QualType();
         }
-      } else if (CheckForModifiableLvalue(LHS.get(), OpLoc, *this)) {
+      } else if (GLSL().checkLValue(LHS.get(), "assign")) {
         ResultTy = QualType();
       }
     }
@@ -16952,6 +16984,33 @@ ExprResult Sema::CreateBuiltinUnaryOp(SourceLocation OpLoc,
     ExprResult GLSLResult = GLSL().CreateUnaryOp(OpLoc, Opc, InputExpr);
     if (!GLSLResult.isUnset())
       return GLSLResult;
+    // In a shader no address is taken and nothing is dereferenced. What the
+    // compiler makes for a structure of its own does both as C++ has them.
+    const FunctionDecl *Of = getCurFunctionDecl();
+    bool Own = Of && Of->isImplicit() && isa<CXXMethodDecl>(Of);
+    switch (Opc) {
+    case UO_AddrOf:
+      if (!Own)
+        return ExprError(Diag(OpLoc, diag::err_glsl_pointer) << 0);
+      break;
+    case UO_Deref:
+      if (!Own)
+        return ExprError(Diag(OpLoc, diag::err_glsl_pointer) << 1);
+      break;
+    // What is counted up or down is written.
+    case UO_PreInc:
+    case UO_PostInc:
+      if (GLSL().checkLValue(InputExpr, "++"))
+        return ExprError();
+      break;
+    case UO_PreDec:
+    case UO_PostDec:
+      if (GLSL().checkLValue(InputExpr, "--"))
+        return ExprError();
+      break;
+    default:
+      break;
+    }
   }
 
   if (getLangOpts().OpenCL) {
@@ -18330,6 +18389,32 @@ bool Sema::DiagnoseAssignmentResult(AssignConvertType ConvTy,
                                     bool *Complained) {
   if (Complained)
     *Complained = false;
+
+  // GLSL says it in the words of the reference compiler, of types it has:
+  // what an error left is said as clang says it.
+  if (getLangOpts().GLSL && ConvTy == AssignConvertType::Incompatible &&
+      !SrcType.isNull() && !DstType.isNull() && !SrcType->containsErrors() &&
+      !DstType->containsErrors() && SrcExpr) {
+    const char *What = "=";
+    switch (Action) {
+    case AssignmentAction::Assigning:
+      What = "assign";
+      break;
+    case AssignmentAction::Returning:
+      What = "return";
+      break;
+    case AssignmentAction::Passing:
+      What = "argument";
+      break;
+    default:
+      break;
+    }
+    Diag(Loc, diag::err_glsl_cannot_convert)
+        << What << SrcType.getAsString() << DstType.getAsString();
+    if (Complained)
+      *Complained = true;
+    return true;
+  }
 
   // Decode the result (notice that AST's are still created for extensions).
   bool CheckInferredResultType = false;
@@ -22175,6 +22260,21 @@ Sema::ConditionResult Sema::ActOnCondition(Scope *S, SourceLocation Loc,
   // (for loop) or invalid (e.g. while loop).
   if (!SubExpr)
     return MissingOK ? ConditionResult() : ConditionError();
+
+  // GLSL: a condition is a bool, and what a switch goes by is an integer, as
+  // they are written: nothing is converted to either.
+  if (getLangOpts().GLSL) {
+    QualType T = SubExpr->getType();
+    if (CK != ConditionKind::Switch && !T->isBooleanType()) {
+      Diag(Loc, diag::err_glsl_condition) << SubExpr->getSourceRange();
+      return ConditionError();
+    }
+    if (CK == ConditionKind::Switch &&
+        (!T->isIntegerType() || T->isBooleanType())) {
+      Diag(Loc, diag::err_glsl_switch_condition) << SubExpr->getSourceRange();
+      return ConditionError();
+    }
+  }
 
   ExprResult Cond;
   switch (CK) {

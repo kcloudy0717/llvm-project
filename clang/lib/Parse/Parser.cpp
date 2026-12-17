@@ -908,6 +908,8 @@ Parser::ParseExternalDeclaration(ParsedAttributes &Attrs,
     SingleDecl = ParseModuleImport(SourceLocation(), IS);
   } break;
   case tok::kw_export:
+    if (isGLSLReservedWord(Tok))
+      return SkipGLSLReservedDeclaration();
     if (getLangOpts().CPlusPlusModules || getLangOpts().HLSL) {
       ProhibitAttributes(Attrs);
       SingleDecl = ParseExportDeclaration();
@@ -922,6 +924,9 @@ Parser::ParseExternalDeclaration(ParsedAttributes &Attrs,
   case tok::kw_template:
   case tok::kw_static_assert:
   case tok::kw__Static_assert:
+    // GLSL has none of these: the word is said, and the declaration skipped.
+    if (isGLSLReservedWord(Tok))
+      return SkipGLSLReservedDeclaration();
     // A function definition cannot start with any of these keywords.
     {
       SourceLocation DeclEnd;

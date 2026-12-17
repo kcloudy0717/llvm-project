@@ -9054,6 +9054,11 @@ void Sema::ProcessDeclAttributes(Scope *S, Decl *D, const Declarator &PD) {
 
   // Look for API notes that map to attributes.
   ProcessAPINotes(D);
+
+  // The qualifiers of GLSL are its attributes: what they are written on is
+  // seen once they all are on the declaration.
+  if (getLangOpts().GLSL)
+    GLSL().checkQualifiers(S, D);
 }
 
 /// Is the given declaration allowed to use a forbidden type?
